@@ -6,11 +6,14 @@
 
 ---
 
-## Current state (updated 2026-07-11, Week 2 Days 1–2 done — next: W2 Day 3, cameras)
+## Current state (updated 2026-07-11 end of day: **WEEK 2 COMPLETE** — next: Week 3, LeRobot data pipeline)
 
 - **W2 Day 1** ✅ — physics randomization (yaw/scale/mass/friction via event manager, ranges in `randomization.py`): **19/20 (95%)**. Cup scale capped at 0.82 (gripper-width collision — NOTES.md).
 - **W2 Day 2** ✅ — appearance randomization (cup color, 8 table textures, per-env key light via custom term in `events.py`): **9/10 (90%)**, visually verified on stream. Table is now a kinematic-RigidObject slab (texture term needs `.cfg`; old table was instanceable).
-- Next per `week2-requirements-and-steps.md` Day 3: two `TiledCamera`s (RGB+depth, 256×256), camera-pose jitter term, sample PNGs, throughput numbers (0/1/2 cams @ 8 envs).
+- **W2 Day 3** ✅ — 2 TiledCameras (RGB+depth, 256×256) + pose jitter; debug gizmos removed from frames; **sideways-mug bug found & fixed** (YCB = Y-up; asset rebuilt upright — prior metrics were for a lying mug); upright gate **16/20 (80%)**; throughput ≈ 1,300 eps/hr @ 8 envs 2 cams (details NOTES.md).
+- **W2 Day 4** ✅ — per-episode PARAMS JSON lines (recordable randomization: own visual terms replaced Replicator ones); **cup asset = SM_Mug_A2** (YCB scan had domed bottom → deterministic 35° handle-lean; authored mug 10/10 upright); **gate 19/20 (95%) full randomization**; `media/week2-grid.png` done.
+- **W2 Day 5** ✅ — WEEK2.md written; RoboCasa365 differentiation notes + LeRobot **v3** schema pre-check in NOTES.md (week 3 must write via the `lerobot` library API, chunked parquet+MP4 format). Tag `v0.2-week2` ⏳ (user).
+- **Week-3 kickoff:** build the episode recorder — wire step loop (obs/action/success) + PARAMS dict into LeRobotDataset v3 via the lerobot creation API; exit = 100-episode dataset round-tripping through LeRobot's loader/visualizer.
 
 ### Done
 - **Day 0** ✅ — repo scaffolded (`hearth/` package skeleton per week-1 spec §2), Lambda account working (RunPod payment failed — card declined; retry before week 4).

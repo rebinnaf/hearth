@@ -6,12 +6,41 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 | Date | Provider | Instance | Hours | Cost | Notes |
 |------|----------|----------|-------|------|-------|
-| 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | Days 4+5 in one session: grasp 5/5 fixed, 20/20 randomized, video recorded ✅ |
+| 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~4 | ~$3 | Week 2 Days 1–5: full randomization + cameras + asset swap + grid ✅ |
+| 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | W1 Days 4+5 in one session: grasp 5/5 fixed, 20/20 randomized, video recorded ✅ |
 | 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2 | ~$1.50 | Day 3: cup task built+verified, livestream check; terminated same night ✅ |
 | 2026-07-02/03 | Lambda | A10 24GB @ $0.75/hr | ~10 | ~$7.50 | Day 1 install+verify; incl. overnight idle — terminate promptly next time! |
 | 2026-07-03 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | GUI livestream session: watched shipped lift-cube state machine run live; WebRTC recipe documented |
 
 ## Log
+
+### 2026-07-11 — Week 2 Day 5 ✅ → WEEK 2 DONE (a week ahead of plan)
+
+WEEK2.md written; exit checklist all green (grid, 95% gate, PARAMS recording, cameras+throughput, RandomizationCfg single-source). Awaiting user: commit + tag `v0.2-week2`.
+
+Late addition: `videos/week2/week2-six-grasps-randomized.mp4` — 6/6 randomized grasps, 48 s 720p. Gotcha for `--video` runs: the wrapper records the *viewport* camera, and wider env_spacing had left it framing a speck in a grid-void; `run_grasp.py` now sets `viewer.eye/lookat` to frame env_0 when recording.
+
+**RoboCasa365 study (differentiation, feeds week-6 positioning):** ICLR 2026, UT Austin + NVIDIA. 365 tasks / 60 activities, 2,500 kitchen scenes, 612 h human + 1,615 h synthetic demos. It's a *benchmark* on MuJoCo/robosuite — free, huge, breadth-first. Our positioning against it: (1) **photorealistic RTX rendering** (their MuJoCo visuals are the known weak point — this was already our platform-choice dealbreaker in simulator-comparison.md); (2) **recorded, filterable randomization params per episode** (they don't expose this); (3) **bespoke data generation** — a customer's own scene/object/task on request vs. a fixed benchmark; (4) LeRobot-v3-native delivery. Also an opportunity, not just a competitor: month-2 external-benchmark plan (per master plan) can evaluate policies trained on OUR data against RoboCasa365 tasks.
+Sources: [arXiv:2603.04356](https://arxiv.org/abs/2603.04356), [robocasa.ai](https://robocasa.ai/).
+
+**LeRobot schema pre-check (week-3 readiness):** current format is **LeRobotDataset v3.0** — chunked storage: `data/chunk-*/file_*.parquet` (many episodes per shard), `videos/chunk-*/CAMERA/file_*.mp4` (chunked MP4 per camera — exactly the ABC-paper decode-friendly pattern), `meta/episodes/*.parquet` (unified metadata, no scattered JSONs). Feature keys: `observation.state`, `action`, `observation.images.<cam>`. Week-3 decision: **write through the `lerobot` library's dataset-creation API, don't hand-roll the layout** — conventions (fps, codecs, chunking) come free and stay loader-compatible. Our PARAMS dict → per-episode metadata columns (verify custom-column support in week 3; fallback = sidecar parquet keyed by episode_index).
+Sources: [LeRobotDataset v3.0 docs](https://huggingface.co/docs/lerobot/lerobot-dataset-v3), [HF blog: datasets v3](https://huggingface.co/blog/lerobot-datasets-v3).
+
+### 2026-07-11 — Week 2 Day 4 ✅ (recordable params + grid + THE ASSET SWAP)
+
+- **Per-episode param recording works end-to-end**: every episode emits a `PARAMS {...}` JSON line — cup color/scale/mass/friction/pose/yaw, table texture filename, light intensity/temp/position, both camera poses. Our-term samples + PhysX readback (ground truth over sampler trust).
+- Replaced both Replicator visual terms with own recordable ones (`randomize_cup_color`: per-env UsdPreviewSurface bind — tint-multiply on the red YCB albedo made every recorded color render dark red, i.e. recorded ≠ rendered; `randomize_table_texture`: explicit OmniPBR-MDL material bind, world-projected UVs, records filename). Replicator dependency gone.
+- **Asset swap: YCB 025_mug → SM_Mug_A2.** Diagnostic showed the YCB scan settles at a deterministic ~35° handle-lean (up_alignment 0.817 on 28/30 settles) — scanned domed bottom; collider-quality tuning (64 hulls, shrink wrap) didn't fix it. The authored SM mug: **10/10 upright, alignment 1.000**. Scale recalibrated (body 9.2 cm @ 1.0): range (0.55, 0.72), spawner default 0.65. `build_cup_asset.py` now takes `--mug` / `--yup`.
+- Bonus: DESCEND stalls 7 → **1** per 20 episodes (clean authored geometry).
+- **Gate: 19/20 (95%) under FULL randomization.** Grid: `media/week2-grid.png` — 9 upright colored mugs, 7 table materials, varied light. Week-2 exit criteria all met except WEEK2.md/tag (day 5).
+
+### 2026-07-11 — Week 2 Day 3 ✅ (cameras + the sideways-mug catch)
+
+- 2 `TiledCamera`s (front-diagonal, side), RGB + depth, 256×256, per-reset pose jitter (±3 cm/±3°, custom `randomize_camera_pose` term). `HEARTH_CAMERAS=0/1/2` env var for ablations. Sample frames verified by eye.
+- **Camera-hygiene catches (before any dataset!):** (a) command-manager goal markers (`debug_vis=True` inherited from library task) were rendering into frames — RGB arrow gizmos in every image; now off. (b) env_spacing 2.5→4.0 to keep neighbor envs mostly out of frame.
+- **THE catch: the YCB mug had been lying on its side since Day 3 of week 1.** YCB assets are Y-up; our Z-up wrapper never rotated it. Invisible at livestream distance, same resting height as upright (~3 cm), and top-down grasps lift a sideways cylinder fine — only the camera close-ups exposed it. Fixed in `build_cup_asset.py` (+90° about X, asset rebuilt). All prior success numbers were for a *sideways* mug.
+- Upright-mug regression: spawn z 0.055→0.04 + restitution ≤0.05 (taller drops tipped ~25% of landings; now ~1 in 8 — logged as accepted failure-mode diversity). **Gate: 16/20 (80%)** upright, full randomization. DESCEND stalls ~35% (handle at bad yaws, known).
+- **Throughput (8 envs, 10 eps, incl ~25 s startup):** 0 cams 39 s · 1 cam 47 s · 2 cams 53 s (+35%). Steady-state ≈ **1,300 eps/hr @ 8 envs with 2 cams** → 10k episodes ≲ 8 hrs ≈ $6 GPU. Week-4 headline number.
 
 ### 2026-07-11 — Week 2 Day 2 ✅ (appearance randomization, 9/10 = 90%)
 

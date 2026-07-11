@@ -7,9 +7,14 @@ matching the lift_cube_sm.py state machine we model the Day-4 controller on.
 """
 
 import glob
+import os
+
+import torch
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+from isaaclab.sensors import TiledCameraCfg
+from isaaclab.utils.math import quat_from_matrix
 from isaaclab.controllers.differential_ik_cfg import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
@@ -43,15 +48,28 @@ class CupCfg:
     # (built by hearth/scripts/build_cup_asset.py — bundled YCB USDs are visual-only)
     usd_path: str = str(_REPO_ROOT / "assets" / "cup" / "cup.usd")
     # spawn pose: on the table, inside the Franka's comfortable IK zone
-    pos: tuple[float, float, float] = (0.5, 0.0, 0.055)
+    # low spawn = short drop: a taller drop tips the (top-light, handle-off-center)
+    # mug on ~25% of landings
+    pos: tuple[float, float, float] = (0.5, 0.0, 0.036)
     rot: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
-    # YCB mug body is ~8 cm wide = Franka's full gripper opening; 0.8 gives ~6.5 cm
-    scale: tuple[float, float, float] = (0.8, 0.8, 0.8)
+    # SM_Mug_A2 body is ~9.2 cm wide at scale 1; 0.65 gives ~6 cm (gripper opens 8 cm)
+    scale: tuple[float, float, float] = (0.65, 0.65, 0.65)
     mass_kg: float = 0.3
 
 
 CUP = CupCfg()
 RAND = RandomizationCfg()
+
+
+def _look_at_quat(eye, target, up=(0.0, 0.0, 1.0)):
+    """Quaternion (wxyz) for a camera at `eye` looking at `target` ("world" convention: +X forward)."""
+    eye_t, tgt_t, up_t = (torch.tensor(v, dtype=torch.float64) for v in (eye, target, up))
+    f = tgt_t - eye_t
+    f = f / f.norm()
+    left = torch.cross(up_t, f, dim=-1)
+    left = left / left.norm()
+    u = torch.cross(f, left, dim=-1)
+    return tuple(quat_from_matrix(torch.stack([f, left, u], dim=1)).tolist())
 
 
 @configclass
@@ -63,6 +81,10 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
 
         # full grasp sequence + 60-step hold doesn't fit the default 5 s
         self.episode_length_s = 8.0
+
+        # camera hygiene: no debug gizmos in training images, no neighbor envs in frame
+        self.commands.object_pose.debug_vis = False
+        self.scene.env_spacing = 4.0
 
         # robot: stiffer PD gains so differential-IK tracking stays tight
         self.scene.robot = FRANKA_PANDA_HIGH_PD_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
@@ -178,14 +200,9 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
         self.scene.light.spawn.intensity = 1500.0  # dim the dome so the key light matters
 
         self.events.cup_color = EventTerm(
-            func=mdp.randomize_visual_color,
+            func=hearth_events.randomize_cup_color,
             mode="reset",
-            params={
-                "asset_cfg": SceneEntityCfg("object"),
-                "mesh_name": "_25_mug",  # from assets/cup/cup.usd prim tree
-                "colors": {"r": RAND.cup_color_r, "g": RAND.cup_color_g, "b": RAND.cup_color_b},
-                "event_name": "cup_color",
-            },
+            params={"r": RAND.cup_color_r, "g": RAND.cup_color_g, "b": RAND.cup_color_b},
         )
         self.events.key_light = EventTerm(
             func=hearth_events.randomize_key_light,
@@ -200,12 +217,50 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
         _textures = sorted(glob.glob(f"{RAND.texture_dir}/*.jpg"))
         if _textures:
             self.events.table_texture = EventTerm(
-                func=mdp.randomize_visual_texture_material,
+                func=hearth_events.randomize_table_texture,
+                mode="reset",
+                params={"texture_paths": _textures},
+            )
+
+        # --- cameras (week-2 day 3) ---
+        # HEARTH_CAMERAS=0/1/2 (default 2) — mainly for throughput comparison runs
+        _num_cams = int(os.environ.get("HEARTH_CAMERAS", "2"))
+        _cam_kwargs = dict(
+            data_types=["rgb", "distance_to_image_plane"],
+            width=256,
+            height=256,
+            spawn=sim_utils.PinholeCameraCfg(
+                focal_length=18.0, focus_distance=400.0, clipping_range=(0.1, 5.0)
+            ),
+        )
+        if _num_cams >= 1:
+            self.scene.cam_front = TiledCameraCfg(
+                prim_path="{ENV_REGEX_NS}/CamFront",
+                offset=TiledCameraCfg.OffsetCfg(
+                    pos=(1.15, -0.35, 0.55),
+                    rot=_look_at_quat((1.15, -0.35, 0.55), (0.45, 0.0, 0.05)),
+                    convention="world",
+                ),
+                **_cam_kwargs,
+            )
+        if _num_cams >= 2:
+            self.scene.cam_side = TiledCameraCfg(
+                prim_path="{ENV_REGEX_NS}/CamSide",
+                offset=TiledCameraCfg.OffsetCfg(
+                    pos=(0.55, 0.85, 0.45),
+                    rot=_look_at_quat((0.55, 0.85, 0.45), (0.5, 0.0, 0.08)),
+                    convention="world",
+                ),
+                **_cam_kwargs,
+            )
+        if _num_cams >= 1:
+            self.events.camera_pose = EventTerm(
+                func=hearth_events.randomize_camera_pose,
                 mode="reset",
                 params={
-                    "asset_cfg": SceneEntityCfg("table"),
-                    "texture_paths": _textures,
-                    "event_name": "table_texture",
+                    "sensor_names": ["cam_front", "cam_side"][:_num_cams],
+                    "pos_jitter_m": RAND.cam_pos_jitter_m,
+                    "rot_jitter_deg": RAND.cam_rot_jitter_deg,
                 },
             )
 

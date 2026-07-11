@@ -17,15 +17,15 @@ class RandomizationCfg:
     cup_yaw: tuple[float, float] = (-math.pi, math.pi)
 
     # --- cup body (mode: prestartup / startup; needs replicate_physics=False) ---
-    # upper bound capped: at 0.9 the mug body (~7.4 cm) nearly fills the 8 cm gripper
-    # opening — fingers collide during descent (measured: 60% success, 11 DESCEND stalls)
-    cup_scale: tuple[float, float] = (0.65, 0.82)  # absolute scale (base asset = 1.0)
+    # calibrated to SM_Mug_A2 (body ≈ 9.2 cm at scale 1): keep the scaled body
+    # ≤ ~6.6 cm so the 8 cm gripper clears it during descent (see week-2 day-1 log)
+    cup_scale: tuple[float, float] = (0.55, 0.72)
     cup_mass_kg: tuple[float, float] = (0.2, 0.5)
 
     # --- contact physics (mode: startup) ---
     static_friction: tuple[float, float] = (0.7, 1.3)
     dynamic_friction: tuple[float, float] = (0.5, 1.1)
-    restitution: tuple[float, float] = (0.0, 0.2)
+    restitution: tuple[float, float] = (0.0, 0.05)  # ceramic doesn't bounce; >0.1 tips landings
     friction_buckets: int = 64  # distinct sampled materials (PhysX caps total at 64k)
 
     # --- appearance (day 2) ---
