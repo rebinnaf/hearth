@@ -64,6 +64,23 @@ sudo apt-get install -y cmake build-essential
 # Harmless warning at end about missing VSCode settings.json — cosmetic only.
 ```
 
+## Day 3 instance (2026-07-11) — image variant change
+
+- New A10 instances now ship a preinstalled NVIDIA driver (580.105.08, kernel `6.8.0-1046-nvidia`,
+  pkg `nvidia-utils-580-server`) → **skip driver install + reboot** (~10 min saved).
+- DEVIATION (renderer error): image has compute userspace only — **no `libnvidia-gl-580-server`**,
+  so `/usr/share/vulkan/icd.d/` lacks `nvidia_icd.json`. Symptom: Isaac starts, then
+  `[Error] [gpu.foundation.plugin] No device could be created.` Fix:
+  `sudo apt-get install -y libnvidia-gl-580-server` (then vulkaninfo shows GPU0).
+- DEVIATION (livestream black screen): same root cause — **no NVENC libs**. Client connects
+  but shows black; log says `[carb.livestream-rtc.plugin] ... Couldn't initialize the capture
+  device` and nothing listens on 49100. Fix:
+  `sudo apt-get install -y libnvidia-encode-580-server libnvidia-decode-580-server libnvidia-fbc1-580-server`
+- One-liner for fresh instances (covers both):
+  `sudo apt-get install -y libnvidia-gl-580-server libnvidia-encode-580-server libnvidia-decode-580-server libnvidia-fbc1-580-server`
+- Cache restore mapping (names under `/lambda/nfs/hearth/instance-state/`):
+  `cache-ov → ~/.cache/ov`, `cache-nvidia → ~/.cache/nvidia`, `dot-nv → ~/.nv`.
+
 ## System graphics libraries — REQUIRED on barebones images
 
 ```bash

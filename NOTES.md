@@ -6,10 +6,42 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 | Date | Provider | Instance | Hours | Cost | Notes |
 |------|----------|----------|-------|------|-------|
+| 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | Days 4+5 in one session: grasp 5/5 fixed, 20/20 randomized, video recorded ✅ |
+| 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2 | ~$1.50 | Day 3: cup task built+verified, livestream check; terminated same night ✅ |
 | 2026-07-02/03 | Lambda | A10 24GB @ $0.75/hr | ~10 | ~$7.50 | Day 1 install+verify; incl. overnight idle — terminate promptly next time! |
 | 2026-07-03 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | GUI livestream session: watched shipped lift-cube state machine run live; WebRTC recipe documented |
 
 ## Log
+
+### 2026-07-11 — Day 5 ✅ COMPLETE → WEEK 1 DONE (2 days early)
+
+- **20/20 (100%) on randomized spawns** (event-manager randomization, ±10×±25 cm, 8 envs) — Day 5 gate was ≥50%. Stopped tuning per plan.
+- Video: `videos/week1/week1-four-grasps.mp4` — 4 consecutive randomized successes, one 32 s 720p clip (`run_grasp.py --video`; gym RecordVideo doesn't cut between auto-resetting vector episodes — fine for this deliverable).
+- WEEK1.md written (results, bug story, week-2 entry points). Awaiting user: commit + tag `v0.1-week1`.
+
+### 2026-07-11 — Day 4 ✅ COMPLETE (5/5 fixed-position grasps, zero timeouts)
+
+Code: `grasp_controller.py` (HOME→PRE_GRASP→DESCEND→CLOSE→LIFT→HOLD, vectorized torch instead of the template's warp kernel — same semantics, hackable), `success.py` (SuccessTracker: rise ≥0.08 from *rest* + 60-step genuine hold w/ finger-gap check), `run_grasp.py` (episode runner, `--fixed` for the day-4 gate). Env cfg: cup scale 0.8 (YCB mug body ≈ full 8 cm gripper opening — wouldn't fit!), episode 5 s → 8 s.
+
+Attempt log (grasp tuning journal, per plan):
+1. **5/5 but every episode timed out in some state.** Params: pre_grasp 0.10, grasp_z_offset 0.0, lift 0.10, thr 0.01, top-down grasp. Success was real but dirty.
+2. Instrumented: all timeouts in **LIFT** — its target "cup + 0.10" was computed *live*; the cup rises with the hand so the target climbs away forever; the arm chased it through HOLD (unbounded climb, masked as success).
+3. Froze lift target at CLOSE→LIFT → clean flight but **0/5**: exposed second bug — success baseline was taken at reset, when the cup still hangs at spawn height (z 0.055 vs settled 0.028), inflating the bar by 2.7 cm; the honest +0.10 lift missed it by millimeters. Two bugs had been canceling.
+4. Baseline now taken when controller leaves HOME (cup settled), lift_height 0.10 → 0.15 for margin → **5/5, zero timeouts** ✅.
+
+Lesson for the writeup: a "passing" run can be two bugs canceling — the fixed-position gate + per-state timeout accounting caught what a success-rate metric alone never would.
+
+### 2026-07-11 — Day 3 ✅ COMPLETE
+
+**`Hearth-Lift-Cup-v0` exists and is stable.** Success criterion verified two ways: headless run — cup settles at z=0.0349 and holds bit-identical for 200 steps (zero jitter); livestream — user watched 4 envs, mugs resting, arms calm, resets randomizing cup positions.
+
+- Task code: `hearth/tasks/lift_cup/lift_cup_env_cfg.py` — single file inheriting `LiftEnvCfg`, reusing library `mdp`; IK-Abs actions; high-PD Franka; tunables in `CupCfg`. Registered as `Hearth-Lift-Cup-v0` + `-Play-v0` (4-env variant).
+- Cup asset: bundled YCB mug is visual-only (no RigidBodyAPI; physics variant 404s). Built `assets/cup/cup.usd` (1.1 KB!) via `hearth/scripts/build_cup_asset.py`: wrapper stage referencing the remote mug + our physics opinions (RigidBodyAPI, mass 0.3 kg, **convex-decomposition** colliders). Library asset untouched — USD composition doing its job.
+- `hearth` is now a pip package (pyproject.toml, `pip install -e` on instance) — fixes `ModuleNotFoundError` when running scripts by path.
+- New script: `hearth/scripts/view_scene.py` — holds arm at current EE pose for livestream inspection (reused Day 4+).
+- Infra: Lambda image variant changed — driver preinstalled but GL/Vulkan + NVENC userspace missing (black stream screen!); fixes in environment.md. Instance NAT'd now (private 10.x + public IP) — livestream still fine with PUBLIC_IP=<public>.
+- Client gotcha: streaming client remembers the previous instance IP — update the server field every launch.
+- Proof artifact: `media/day3-lift-cup-scene.png` (4 envs, mugs on tables, arms holding pose).
 
 ### 2026-07-11 — Day 2 ✅ COMPLETE (study day, instance off, $0)
 

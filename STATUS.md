@@ -6,7 +6,7 @@
 
 ---
 
-## Current state (updated 2026-07-11, Day 2 complete — next: Day 3)
+## Current state (updated 2026-07-11, WEEK 1 COMPLETE — next: Week 2, domain randomization)
 
 ### Done
 - **Day 0** ✅ — repo scaffolded (`hearth/` package skeleton per week-1 spec §2), Lambda account working (RunPod payment failed — card declined; retry before week 4).
@@ -18,6 +18,11 @@
   - Three install bugs fixed & documented in `environment.md` (conda ToS, flatdict/setuptools, **missing libGLU → renderer SIGKILL**).
 - Instance **terminated**; nothing running; only storage billing (~$6/mo).
 - **Day 2** ✅ (2026-07-11) — study day done, understanding verified by Q&A; study log with all four exit artifacts (USD glossary, manager pipeline, IK-Abs action-space choice, LeRobot features sketch) is in NOTES.md.
+- **Day 3** ✅ (2026-07-11) — `Hearth-Lift-Cup-v0` registered and stable (cup rests with zero jitter, verified headless + livestream). Cup = `assets/cup/cup.usd`, a wrapper referencing the bundled YCB mug with our physics (convex decomposition, 0.3 kg) — built by `hearth/scripts/build_cup_asset.py`. `hearth` is now pip-installed editable on the instance. New: `view_scene.py` (hold-still viewer). Proof artifact: `media/day3-lift-cup-scene.png`.
+- **Restore delta for new Lambda image** (see environment.md): driver comes preinstalled now, but install `libnvidia-gl-580-server libnvidia-encode-580-server libnvidia-decode-580-server libnvidia-fbc1-580-server` or rendering/streaming fail. Streaming client: update server IP field each launch.
+- **Day 4** ✅ (2026-07-11) — scripted grasp: **5/5 fixed-position**, zero state timeouts. Two canceling bugs found & fixed (moving lift target; inflated success baseline) — see NOTES.md attempt log.
+- **Day 5** ✅ (2026-07-11) — **20/20 (100%) on randomized spawns** (±10×±25 cm, 8 envs). No tuning needed. Video: `videos/week1/week1-four-grasps.mp4` (4 consecutive successes, 32 s, 720p). `run_grasp.py` gained `--video`. **WEEK1.md written.**
+- **Week-1 exit checklist:** scene stable ✅ · ≥50% randomized ✅ (100%) · success function ✅ · video ✅ · WEEK1.md ✅ · tag `v0.1-week1` ⏳ (user)
 
 ### Not done / open items
 - **Repo has uncommitted work** — user handles git commits personally. Everything from Day 0+1 awaits a commit (+ no GitHub remote yet).
@@ -29,7 +34,7 @@
 - **Fresh-instance restore** (~15 min): follow `environment.md` — apt driver `nvidia-driver-580-server` + reboot + graphics libs (libGLU etc.), rsync caches back from `/lambda/nfs/hearth/instance-state/`, conda env is already on NFS. Attach the `hearth` filesystem at launch (same region!).
 - **Livestream recipe** (days 3–4 tuning): `export LIVESTREAM=1 PUBLIC_IP=<ip>` then run the script; client connects to port 49100. Firewall rules already saved account-wide (TCP 49100 + UDP 47998 from home IP `84.86.102.195/32` — update if home IP changes).
 - Ops gotchas (details in `environment.md` "Ops notes"): run everything in tmux; `pkill` self-match trap; invoke `python` directly not `isaaclab.sh -p` when using `timeout`; **terminate instance every time you step away**; log spend in NOTES.md.
-- Budget so far: ~$9.50 of cloud spend (week-1 target ≤ $20 on the pricier Lambda A10).
+- Budget so far: ~$11 of cloud spend (week-1 target ≤ $20 on the pricier Lambda A10).
 
 ---
 
