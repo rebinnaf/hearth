@@ -6,7 +6,7 @@
 
 ---
 
-## Current state (updated 2026-07-04, start of Day 2)
+## Current state (updated 2026-07-11, Day 2 complete — next: Day 3)
 
 ### Done
 - **Day 0** ✅ — repo scaffolded (`hearth/` package skeleton per week-1 spec §2), Lambda account working (RunPod payment failed — card declined; retry before week 4).
@@ -17,6 +17,7 @@
   - GUI livestream (WebRTC) working to the Mac client; watched the shipped lift-cube state machine pick cubes live.
   - Three install bugs fixed & documented in `environment.md` (conda ToS, flatdict/setuptools, **missing libGLU → renderer SIGKILL**).
 - Instance **terminated**; nothing running; only storage billing (~$6/mo).
+- **Day 2** ✅ (2026-07-11) — study day done, understanding verified by Q&A; study log with all four exit artifacts (USD glossary, manager pipeline, IK-Abs action-space choice, LeRobot features sketch) is in NOTES.md.
 
 ### Not done / open items
 - **Repo has uncommitted work** — user handles git commits personally. Everything from Day 0+1 awaits a commit (+ no GitHub remote yet).
