@@ -1,0 +1,113 @@
+# Environment Setup — exact steps actually run
+
+Every command run on the cloud instance goes here, including deviations from the official docs. Goal: a fresh instance can be rebuilt from this file alone.
+
+## Cloud instance
+
+- Provider: Lambda Labs (RunPod payment failed; may revert to RunPod A6000 @ $0.49/hr for week-4 bulk runs if payment gets fixed)
+- GPU: NVIDIA A10 (24 GB), ~$0.75/hr — 30 vCPU, 222 GB RAM, 1.4 TB local NVMe (ephemeral!)
+- OS image: plain Ubuntu 22.04.5 LTS — **no Lambda Stack / no NVIDIA driver preinstalled** (deviation from expectation; driver installed manually, see below)
+- Driver: 580.159.03 (CUDA 13.0), package `nvidia-driver-580-server`
+- Persistent filesystem: `hearth`, mounted at `/lambda/nfs/hearth` (elastic size, ~$0.20/GB/mo). **Anything durable lives here** — instance-local disk is lost on termination.
+- SSH: `ssh ubuntu@<instance-ip>` (IP changes per instance; key = local `~/.ssh/id_ed25519`)
+- Firewall: default (SSH only). WebRTC livestream ports to be opened day 3–4, restricted to home IP.
+
+## Install steps — 2026-07-02/03 (Day 0/1)
+
+```bash
+# base packages
+sudo apt-get update
+sudo apt-get install -y tmux ffmpeg git ubuntu-drivers-common
+
+# NVIDIA driver (image shipped with none; ubuntu-drivers recommended 595,
+# we chose 580-server = production branch, > required 535, avoiding newest branch)
+sudo apt-get install -y nvidia-driver-580-server
+sudo reboot
+nvidia-smi   # verify: A10, driver 580.159.03, CUDA 13.0
+```
+
+## Isaac install — 2026-07-03 (Day 1)
+
+Version pins (from Isaac Lab v2.3.2 official pip-install docs, checked 2026-07-03):
+- Python **3.11** · torch **2.7.0** / torchvision 0.22.0 (cu128) · Isaac Sim **5.1.0** · Isaac Lab **v2.3.2** (latest stable; deliberately NOT v3.0.0-beta* — that's the experimental Newton line)
+- Deviation note: docs page mis-renders the extras index as `docs.nvidia.com`; correct one is `https://pypi.nvidia.com`.
+
+Everything durable installs under `/lambda/nfs/hearth` (conda, IsaacLab clone, pip cache) so it survives instance termination. Full script: `/lambda/nfs/hearth/install-isaac.sh`, log: `install.log`. Summary:
+
+```bash
+export PIP_CACHE_DIR=/lambda/nfs/hearth/.pip-cache
+wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+bash miniconda.sh -b -p /lambda/nfs/hearth/miniconda3
+# DEVIATION: recent conda requires accepting ToS before channels work,
+# otherwise `conda create` fails with CondaToSNonInteractiveError:
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+conda create -y -n hearth python=3.11 && conda activate hearth
+pip install -U torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cu128
+pip install "isaacsim[all,extscache]==5.1.0" --extra-index-url https://pypi.nvidia.com
+git clone https://github.com/isaac-sim/IsaacLab.git && cd IsaacLab && git checkout v2.3.2
+sudo apt-get install -y cmake build-essential
+./isaaclab.sh --install
+# DEVIATION: --install stops at an interactive NVIDIA EULA prompt (answer Yes).
+# For unattended runs, set: export OMNI_KIT_ACCEPT_EULA=YES
+# DEVIATION (silent failure!): core `isaaclab` pkg failed to install because its
+# dep flatdict==4.0.1 can't build under setuptools>=81 (pkg_resources removed).
+# The installer CONTINUED anyway and only the isaaclab_* extensions landed;
+# symptom later: ModuleNotFoundError: No module named 'isaaclab'.
+# Fix — constrain setuptools inside pip build envs, then rerun --install:
+#   echo "setuptools<81" > /lambda/nfs/hearth/pip-constraint.txt
+#   export PIP_CONSTRAINT=/lambda/nfs/hearth/pip-constraint.txt
+#   pip install flatdict==4.0.1 && ./isaaclab.sh --install
+# Verify with: python -c "import isaaclab; print(isaaclab.__version__)"  # 0.54.2
+# NOTE: --install re-pins torch to 2.7.0+cu128 itself at the end — do not panic
+# when the isaacsim step appears to uninstall the cu128 torch mid-install.
+# Harmless warning at end about missing VSCode settings.json — cosmetic only.
+```
+
+## System graphics libraries — REQUIRED on barebones images
+
+```bash
+# DEVIATION (hard crash!): plain Ubuntu server images lack OpenGL/X11 userspace
+# libs. Symptom: renderer errors "Could not load ... libneuray.so:
+# libGLU.so.1: cannot open shared object file", then
+# "Failed to create neuray database scope 'rtx_scope0'" and the process
+# dies with SIGKILL (exit 137) shortly after "simulation start". Fix:
+sudo apt-get install -y libglu1-mesa libegl1 libxt6 libxi6 libxrandr2 \
+  libxinerama1 libxcursor1 libsm6 libice6 libatomic1 libgomp1 \
+  libfreetype6 libfontconfig1 vulkan-tools
+# verify: ldd .../isaacsim/extscache/omni.iray.libs-*/bin/iray/libneuray.so
+# must show no "not found" lines.
+```
+
+## GUI livestream (WebRTC) — working recipe
+
+- Firewall (Lambda console, account-wide): TCP 49100 + UDP 47998, source = home IP/32.
+- Client: "Isaac Sim WebRTC Streaming Client" (.dmg) on the Mac → connect to instance IP, port 49100.
+- Launch any Isaac Lab script with env vars (NOT --kit_args — quoting dies through ssh/tmux,
+  and AppLauncher reads PUBLIC_IP itself; --livestream 1 = public, 2 = LAN-only):
+```bash
+export LIVESTREAM=1 PUBLIC_IP=<instance-ip>
+python scripts/environments/state_machine/lift_cube_sm.py --num_envs 1
+```
+- Plain Isaac Sim editor (no task) alternative:
+  `isaacsim isaacsim.exp.full.streaming --no-window --/app/livestream/publicEndpointAddress=<ip> --/app/livestream/port=49100`
+
+## Ops notes
+
+- `pkill -f <pattern>` in a compound ssh command kills the ssh session itself if the
+  pattern appears anywhere in the command string — bracket-trick the pattern
+  (`lift_cube_s[m]`) AND run kills in a separate ssh call from launches.
+- `timeout` on `./isaaclab.sh -p ...` leaks the python child; invoke `python` directly.
+- Before terminating an instance: tmux kill-server, re-rsync ~/.cache/ov and ~/.nv
+  to /lambda/nfs/hearth/instance-state/, then terminate from console.
+- On a fresh instance, restore order: apt driver + graphics libs (above), rsync caches back,
+  conda already on NFS — total ~15 min.
+
+## Verification — Day 1
+
+```bash
+cd /lambda/nfs/hearth/IsaacLab
+conda activate hearth && export OMNI_KIT_ACCEPT_EULA=YES
+./isaaclab.sh -p scripts/tutorials/00_sim/create_empty.py --headless
+# first launch caches extensions (~5-15 min); subsequent launches much faster
+```

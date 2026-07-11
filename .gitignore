@@ -1,0 +1,22 @@
+# datasets & recordings (synced manually, never committed)
+datasets/
+videos/*
+!videos/.gitkeep
+
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
+# Isaac / USD caches
+*.usd.cache
+.thumbs/
+_isaac_sim/
+logs/
+outputs/
+
+# editor/os
+.vscode/
+.DS_Store
+vendor/

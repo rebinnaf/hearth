@@ -1,0 +1,97 @@
+# STATUS — living handoff doc
+
+**Purpose:** start any new work session (human or Claude) by reading this file top to bottom, then `environment.md` (how to rebuild/restore the cloud box) and `NOTES.md` (running log + spend). This file says *where we are* and *exactly what's next*. Update it at the end of every working day.
+
+**Project:** `hearth` — photorealistic synthetic training data for household robot manipulation. Isaac Sim 5.1.0 + Isaac Lab v2.3.2 (pinned). 6-week sprint to: 10k domain-randomized Franka cup-grasp episodes, LeRobot format, web viewer, writeup + video. Full rationale: `robot-sim-6-week-plan.md`; week-1 spec: `week1-requirements-and-steps.md`; platform decision: `simulator-comparison.md`.
+
+---
+
+## Current state (updated 2026-07-04, start of Day 2)
+
+### Done
+- **Day 0** ✅ — repo scaffolded (`hearth/` package skeleton per week-1 spec §2), Lambda account working (RunPod payment failed — card declined; retry before week 4).
+- **Day 1** ✅ — full stack verified end-to-end:
+  - Lambda **A10 24 GB** instance ($0.75/hr) + persistent NFS filesystem **`hearth`** mounted at `/lambda/nfs/hearth` (region-locked to instance's region; ~$0.20/GB/mo, currently 29 GB).
+  - Isaac Sim **5.1.0** (pip) + Isaac Lab **v2.3.2** in conda env `hearth` (Python 3.11, torch 2.7.0+cu128) — all on the NFS filesystem, survives instance termination.
+  - **Proof artifact:** `videos/Isaac-Lift-Cube-Franka-v0-episode-0.mp4` (720p, rendered headless via our `hearth/scripts/record_video.py`).
+  - GUI livestream (WebRTC) working to the Mac client; watched the shipped lift-cube state machine pick cubes live.
+  - Three install bugs fixed & documented in `environment.md` (conda ToS, flatdict/setuptools, **missing libGLU → renderer SIGKILL**).
+- Instance **terminated**; nothing running; only storage billing (~$6/mo).
+
+### Not done / open items
+- **Repo has uncommitted work** — user handles git commits personally. Everything from Day 0+1 awaits a commit (+ no GitHub remote yet).
+- No custom task code yet (`lift_cup_env_cfg.py`, `grasp_controller.py`, `success.py` are empty stubs — that's Days 3–4).
+
+### Key facts a new session needs
+- Local machine = Mac (no NVIDIA GPU): coding, notes, git, viewing videos/stream only. All sim runs on the cloud instance.
+- SSH: `ssh ubuntu@<instance-ip>` (key `~/.ssh/id_ed25519`; new IP each instance).
+- **Fresh-instance restore** (~15 min): follow `environment.md` — apt driver `nvidia-driver-580-server` + reboot + graphics libs (libGLU etc.), rsync caches back from `/lambda/nfs/hearth/instance-state/`, conda env is already on NFS. Attach the `hearth` filesystem at launch (same region!).
+- **Livestream recipe** (days 3–4 tuning): `export LIVESTREAM=1 PUBLIC_IP=<ip>` then run the script; client connects to port 49100. Firewall rules already saved account-wide (TCP 49100 + UDP 47998 from home IP `84.86.102.195/32` — update if home IP changes).
+- Ops gotchas (details in `environment.md` "Ops notes"): run everything in tmux; `pkill` self-match trap; invoke `python` directly not `isaaclab.sh -p` when using `timeout`; **terminate instance every time you step away**; log spend in NOTES.md.
+- Budget so far: ~$9.50 of cloud spend (week-1 target ≤ $20 on the pricier Lambda A10).
+
+---
+
+## Week 1 — remaining days, exact plans
+
+### Day 2 — Study day (instance OFF, ~5–6 hrs, all local)
+
+Time-boxed reading; capture notes in `NOTES.md`. A local shallow clone of IsaacLab v2.3.2 lives at `vendor/IsaacLab` (git-ignored) for source reading on the Mac.
+
+1. **USD basics — 1.5 h.** Prims, stages, layers, references, Xforms; how Isaac composes scenes. Sources: NVIDIA "Learn OpenUSD" intro modules; Isaac Sim docs → "OpenUSD Fundamentals". Goal: *reading* fluency only.
+2. **Isaac Lab architecture — 2 h.** Docs (v2.3.2!): Task Design Workflows (ManagerBased vs Direct); InteractiveScene tutorial; **Event manager** (week 2's core tool); then read the lift task source end-to-end in the local clone:
+   - `vendor/IsaacLab/source/isaaclab_tasks/isaaclab_tasks/manager_based/manipulation/lift/` (esp. `lift_env_cfg.py`, `config/franka/joint_pos_env_cfg.py`, `config/franka/ik_abs_env_cfg.py`, `mdp/`)
+   - `vendor/IsaacLab/scripts/environments/state_machine/lift_cube_sm.py` (Day 4's template — note it uses IK-Abs actions + `PickSmState` machine)
+3. **Manipulation minimum — 1.5 h.** FK vs IK, EE pose, grasp pose, differential IK. Read Isaac Lab docs page on `DifferentialIKController` + any short FK/IK explainer.
+4. **LeRobot format — 30 min.** HuggingFace `lerobot` docs: `LeRobotDataset` structure (episodes, features dict, video/state/action streams). Only enough to keep week-3 schema compatible.
+
+**Exit criteria:** NOTES.md contains a study log with (a) 5-line USD glossary, (b) a diagram/paragraph of how a ManagerBased env's managers relate (scene, actions, observations, events, terminations), (c) chosen action space for our task (IK-Abs, mirroring lift_cube_sm), (d) LeRobot features dict sketch for our episodes.
+
+### Day 3 — Custom scene: cup on table (instance ON, ~5–6 hrs)
+
+1. Launch instance (A10, attach `hearth` fs) → restore per `environment.md` (~15 min).
+2. Copy lift task → `hearth/tasks/lift_cup/` with our own gym ID `Hearth-Lift-Cup-v0` (follow how `isaaclab_tasks` registers via `gym.register` in `config/franka/__init__.py`). Never modify library code.
+3. Cup asset: check Isaac/NVIDIA bundled props for a mug first (search the Isaac Sim asset browser / `omni.isaac.assets` paths); else Objaverse OBJ → USD via Isaac importer. **Convex decomposition** collider (cup is concave), mass ~0.3 kg, height ~9 cm.
+4. Swap cube→cup in env cfg; table + wood texture + one dome light (minimal — realism is week 2).
+5. **Success criterion:** scene loads, cup rests stably ≥10 s, no jitter (livestream to watch it). Screenshot into repo.
+6. Update STATUS.md + NOTES.md; commit; **terminate instance**.
+
+### Day 4 — Scripted grasp (instance ON, ~6–8 hrs, hardest day)
+
+1. `hearth/tasks/lift_cup/grasp_controller.py`: state machine `HOME → PRE_GRASP (10 cm above) → DESCEND → CLOSE → LIFT (+10 cm) → HOLD (2 s)`, modeled on `lift_cube_sm.py` (IK-Abs action space; transitions on EE-pose error < threshold or timeout).
+2. Read cup pose from sim state (privileged access — correct for data generation).
+3. Cup grasp pose: side grasp on body/rim usually beats top-down; tune approach offset + gripper width; log every attempt's params in NOTES.md.
+4. `hearth/utils/success.py`: `success = cup_z > table_z + 0.08 AND gripper closed ≥ 60 steps` (this exact function becomes the week-3 episode label).
+5. **Success criterion: 5 consecutive successful grasps from fixed cup position.**
+6. Update docs, commit, terminate.
+
+Troubleshooting cheatsheet: gripper closes early → tighten transition thresholds; cup slides → friction material ≥1.0 on fingers+cup; IK oscillation → smaller pose deltas.
+
+### Day 5 — Variation + recording + report (instance ON, ~4–5 hrs)
+
+1. Randomize cup spawn in 30×30 cm region via Isaac Lab **event manager** (reset-mode event term in the env cfg — NOT custom code; week 2 builds on this).
+2. `hearth/scripts/run_grasp.py --episodes 20` → success-rate logging. **≥50% passes** (≥70% bonus; don't over-tune).
+3. `record_video.py` (exists, working) pointed at `Hearth-Lift-Cup-v0` + grasp controller → 3–4 clean successes, nice angle, MP4 ≥720p, sync local.
+4. Write `WEEK1.md` (what works, success rate, tuning notes, known issues, week-2 entry points). Tag `v0.1-week1`, push.
+5. Terminate; log week-1 total spend.
+
+**Week-1 exit checklist:** custom scene stable ✅/❌ · ≥50% over 20 randomized episodes ✅/❌ · success function exists ✅/❌ · video ✅/❌ · tag + NOTES + WEEK1 ✅/❌
+
+---
+
+## Weeks 2–6 (summary — detail lives in robot-sim-6-week-plan.md)
+
+- **W2 randomization:** one config (dataclass/YAML) driving event-manager terms: cup pose/scale/color/material, table texture, lights, 2–3 cameras, friction/mass. Exit: one command → visually diverse episodes + 3×3 grid image. *(Also: study RoboCasa365 task list for differentiation — see simulator-comparison.md.)*
+- **W3 data pipeline:** per-episode RGB(2 cams)+depth+proprio+actions+success+randomization params → LeRobot format; round-trip through LeRobot loader/visualizer. Exit: 100-episode dataset verified.
+- **W4 scale:** headless vectorized envs, 5–10k episodes incl. 20–30% deliberate failures; track episodes/hour (goes in writeup). Consider switching back to RunPod A6000 ($0.49/hr) if payment fixed. Exit: 10k dataset + cost figure.
+- **W5 viewer:** Next.js episode browser (play videos, filter by params/success) + dataset card. Exit: shareable link.
+- **W6 packaging:** 2–3 page writeup, 60-s video, stretch: BC policy (LeRobot ACT) trained on the data. Then the PhD-friend checkpoint: data review + 3–5 lab intros.
+
+---
+
+## Conventions (from day 1, non-negotiable)
+
+- Every sim script accepts `--headless` and `--num_envs`.
+- Tunables live in config dataclasses, not inline constants.
+- Randomization goes through Isaac Lab's event manager, never hand-rolled.
+- Commit daily (user does the committing); update STATUS.md + NOTES.md before ending a session; terminate the instance when stepping away.
