@@ -13,6 +13,26 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 ## Log
 
+### 2026-07-11 — Week 2 Day 2 ✅ (appearance randomization, 9/10 = 90%)
+
+Every reset now re-rolls: cup color (RGB floor 0.15), table texture (8 CC0 materials from ambientCG on NFS `assets/textures/`), per-env key light (intensity 5k–80k, 3000–7500 K, ±35 cm position) over a dimmed dome. Verified visually on livestream (user sign-off) + 9/10 grasp gate (appearance is physics-neutral ✓).
+
+Integration lessons:
+- `randomize_visual_texture_material` requires an asset with `.cfg` → plain `AssetBaseCfg` fails (`XformPrimView has no attribute cfg`). Fix: table = **kinematic RigidObject** slab (immovable, but first-class asset). Also replaced instanceable SeattleLab table (per-env materials can't stick on instanced prims).
+- No shipped light-randomization term → custom `hearth/tasks/lift_cup/events.py::randomize_key_light` (event-manager term, per-env `{ENV_REGEX_NS}/KeyLight` sphere light, blackbody color from Kelvin).
+- Visual terms need `--enable_cameras` (Replicator); they silently no-op visually without a renderer.
+
+### 2026-07-11 — Week 2 Day 1 ✅ (physics randomization, 19/20 = 95%)
+
+Wired into the event manager, all ranges from new `RandomizationCfg` (`randomization.py`): cup yaw (full circle), cup scale (prestartup mode + `replicate_physics=False`), cup mass 0.2–0.5 kg, friction/restitution materials on cup + fingers (64 buckets). `--fixed` now pins yaw too.
+
+Attempt log:
+1. scale (0.7, 0.9): **15/20 (75%)**, 9 DESCEND stalls — passed the ≥70% gate but dirty.
+2. Tried grasp_z_offset 0→0.015 (table-jam theory): **12/20 (60%)**, 11 stalls — WRONG theory, reverted. Real cause: at scale 0.9 the mug body ≈ 7.4 cm vs 8 cm gripper opening → fingers hit the cup during descent.
+3. Scale capped (0.65, 0.82), offset back to 0: **19/20 (95%)**, 7 residual DESCEND stalls (handle at unlucky yaw brushes a finger; recovers). Stopped per no-over-tune rule.
+
+Known issue (accepted): ~25% of episodes stall ≤3 s in DESCEND at handle-adverse yaws; grasp still succeeds. Revisit only if week-4 throughput hurts.
+
 ### 2026-07-11 — Day 5 ✅ COMPLETE → WEEK 1 DONE (2 days early)
 
 - **20/20 (100%) on randomized spawns** (event-manager randomization, ±10×±25 cm, 8 envs) — Day 5 gate was ≥50%. Stopped tuning per plan.

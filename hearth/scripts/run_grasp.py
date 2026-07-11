@@ -34,7 +34,7 @@ def main():
     env_cfg = parse_env_cfg(args_cli.task, device=args_cli.device, num_envs=args_cli.num_envs)
     if args_cli.fixed:
         env_cfg.events.reset_object_position.params["pose_range"] = {
-            "x": (0.0, 0.0), "y": (0.0, 0.0), "z": (0.0, 0.0)
+            "x": (0.0, 0.0), "y": (0.0, 0.0), "z": (0.0, 0.0), "yaw": (0.0, 0.0)
         }
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
     if args_cli.video:

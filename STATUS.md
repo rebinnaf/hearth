@@ -6,7 +6,11 @@
 
 ---
 
-## Current state (updated 2026-07-11, WEEK 1 COMPLETE — next: Week 2, domain randomization)
+## Current state (updated 2026-07-11, Week 2 Days 1–2 done — next: W2 Day 3, cameras)
+
+- **W2 Day 1** ✅ — physics randomization (yaw/scale/mass/friction via event manager, ranges in `randomization.py`): **19/20 (95%)**. Cup scale capped at 0.82 (gripper-width collision — NOTES.md).
+- **W2 Day 2** ✅ — appearance randomization (cup color, 8 table textures, per-env key light via custom term in `events.py`): **9/10 (90%)**, visually verified on stream. Table is now a kinematic-RigidObject slab (texture term needs `.cfg`; old table was instanceable).
+- Next per `week2-requirements-and-steps.md` Day 3: two `TiledCamera`s (RGB+depth, 256×256), camera-pose jitter term, sample PNGs, throughput numbers (0/1/2 cams @ 8 envs).
 
 ### Done
 - **Day 0** ✅ — repo scaffolded (`hearth/` package skeleton per week-1 spec §2), Lambda account working (RunPod payment failed — card declined; retry before week 4).
@@ -87,7 +91,7 @@ Troubleshooting cheatsheet: gripper closes early → tighten transition threshol
 
 ## Weeks 2–6 (summary — detail lives in robot-sim-6-week-plan.md)
 
-- **W2 randomization:** one config (dataclass/YAML) driving event-manager terms: cup pose/scale/color/material, table texture, lights, 2–3 cameras, friction/mass. Exit: one command → visually diverse episodes + 3×3 grid image. *(Also: study RoboCasa365 task list for differentiation — see simulator-comparison.md.)*
+- **W2 randomization:** detailed day-by-day plan now in **`week2-requirements-and-steps.md`** (created 2026-07-11). Summary: one `RandomizationCfg` dataclass driving event-manager terms (cup pose/scale/color, table texture, lights, friction/mass) + 2 TiledCameras w/ RGB+depth + per-episode sampled-param recording. Exit: one command → diverse episodes ≥50% success + `media/week2-grid.png`.
 - **W3 data pipeline:** per-episode RGB(2 cams)+depth+proprio+actions+success+randomization params → LeRobot format; round-trip through LeRobot loader/visualizer. Exit: 100-episode dataset verified.
 - **W4 scale:** headless vectorized envs, 5–10k episodes incl. 20–30% deliberate failures; track episodes/hour (goes in writeup). Consider switching back to RunPod A6000 ($0.49/hr) if payment fixed. Exit: 10k dataset + cost figure.
 - **W5 viewer:** Next.js episode browser (play videos, filter by params/success) + dataset card. Exit: shareable link.

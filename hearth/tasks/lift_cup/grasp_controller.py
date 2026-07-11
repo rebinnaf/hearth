@@ -33,6 +33,8 @@ class GraspCfg:
     # geometry (meters, relative to the cup root)
     pre_grasp_height: float = 0.10  # PRE_GRASP: hover this far above the grasp point
     grasp_z_offset: float = 0.0  # DESCEND: TCP z target = cup root z + this
+    # (tried 0.015 against DESCEND stalls — made success worse; stalls were cup-width
+    # collisions, fixed by narrowing the scale range in RandomizationCfg instead)
     lift_height: float = 0.15  # LIFT: raise this far above the grasp point
     # (success bar is +0.08 from rest; 0.15 leaves margin for ~1 cm IK undershoot)
     # transitions
