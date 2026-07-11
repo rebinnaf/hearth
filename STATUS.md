@@ -13,7 +13,7 @@
 - **W2 Day 3** ✅ — 2 TiledCameras (RGB+depth, 256×256) + pose jitter; debug gizmos removed from frames; **sideways-mug bug found & fixed** (YCB = Y-up; asset rebuilt upright — prior metrics were for a lying mug); upright gate **16/20 (80%)**; throughput ≈ 1,300 eps/hr @ 8 envs 2 cams (details NOTES.md).
 - **W2 Day 4** ✅ — per-episode PARAMS JSON lines (recordable randomization: own visual terms replaced Replicator ones); **cup asset = SM_Mug_A2** (YCB scan had domed bottom → deterministic 35° handle-lean; authored mug 10/10 upright); **gate 19/20 (95%) full randomization**; `media/week2-grid.png` done.
 - **W2 Day 5** ✅ — WEEK2.md written; RoboCasa365 differentiation notes + LeRobot **v3** schema pre-check in NOTES.md (week 3 must write via the `lerobot` library API, chunked parquet+MP4 format). Tag `v0.2-week2` ⏳ (user).
-- **Week-3 kickoff:** build the episode recorder — wire step loop (obs/action/success) + PARAMS dict into LeRobotDataset v3 via the lerobot creation API; exit = 100-episode dataset round-tripping through LeRobot's loader/visualizer.
+- **Week-3 kickoff:** detailed day-by-day plan in **`week3-requirements-and-steps.md`** (created 2026-07-11). Summary: Day 1 lerobot install + API spike (torch-conflict risk, two-stage fallback), Day 2 `EpisodeRecorder` + `--record` (obs/action alignment!), Day 3 round-trip via LeRobot loader+visualizer, Day 4 the 100-episode dataset + DATASET.md card, Day 5 WEEK3.md + tag `v0.3-week3`. Schema frozen in the plan (state 16-d, action 8-d, 2 RGB cams @ 50 fps, params as metadata, failures kept).
 
 ### Done
 - **Day 0** ✅ — repo scaffolded (`hearth/` package skeleton per week-1 spec §2), Lambda account working (RunPod payment failed — card declined; retry before week 4).
