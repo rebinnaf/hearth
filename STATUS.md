@@ -6,7 +6,11 @@
 
 ---
 
-## Current state (updated 2026-07-15 night: **WEEK 4 CLOSED** (`v0.4-week4`, 5k by decision — no 10k) · **WEEK 5 STARTED**)
+## Current state (updated 2026-07-15: **W5 viewer demo-approved · W6 WRITEUP DRAFTED · improvements roadmap created**)
+
+- **W6 (partial)** ✅ — `WRITEUP.md` drafted (the 2–3-page checkpoint document: problem, results, $1.40/1k economics, competitive positioning vs ABC/Bifrost/RoboCasa365, 5-step roadmap incl. prompt-to-data + correction loop). Remaining W6: 60-s video (instance session), optional BC-policy stretch (GPU day), then the PhD-friend checkpoint with its three asks.
+- **User decisions (2026-07-15):** viewer v1 = good enough for demo (no more UI work now) · scenario-as-code API deferred · **prompt-to-data** recorded as the phase-2 headline (week5 doc + writeup + roadmap) · no 10k for now.
+- **`improvements-roadmap.md`** — consolidated post-sprint backlog (A: pre-checkpoint items incl. deploy + video + 512² showcase; B: data-quality incl. startup-axis quantization fix + rim grasp; C: product bets incl. prompt-to-data, BC proof, benchmarks). Suggested order inside.
 
 - **W5 Day 1** ✅ (2026-07-15 overnight) — **episode viewer v1 live**: `viewer/` (Next.js 15, no UI deps), `npm run dev` → localhost:3000 (or next free port). Landing = hero + scenario-as-code teaser + stat tiles + full dataset card; `/browse` = thumbnail grid + filters (outcome, failure_mode, texture, cup-scale) + modal with both cams looping + full params table w/ color swatch. Data prep: `hearth/scripts/build_viewer_data.py` (pandas+ffmpeg only, no lerobot — works on the Intel Mac; h264 clips because source AV1 won't play in Safari) → `viewer/public/data/lift-cup-100ep/` (git-ignored, 18 MB, regenerable).
 - **W5 remaining:** stats/charts page (use per-episode params for distributions), 512² showcase set once an instance goes up (slots into the viewer as a second dataset), polish + deploy for a shareable link (Vercel or similar — decide with user), scenario-as-code section is teaser-only (real API wrapper = the ~1-day week-5 task from the master plan).

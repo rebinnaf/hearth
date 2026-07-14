@@ -1,0 +1,41 @@
+# Improvements roadmap — post-sprint backlog
+
+Consolidated 2026-07-15 (sprint weeks 1–5 done, week-6 writeup drafted).
+Ordered by horizon; each item names its cost and what it unblocks.
+
+## A. Before the checkpoint demo (days, cheap)
+
+| # | Item | Cost | Why / unblocks |
+|---|------|------|----------------|
+| A1 | **Deploy viewer** (Vercel default) → shareable link | ½ day, $0 | the week-5 exit criterion; the link IS the demo |
+| A2 | **60-second video** (week-6 deliverable) | 1 instance session (~$2) | livestream/viewport captures + viewer screen-recording; cut on the Mac |
+| A3 | **512² showcase set** (100 eps) + 512² throughput benchmark | same session as A2, <$2 | pretty episodes for viewer/video; second dataset in the viewer (needs small dataset-switcher UI) |
+| A4 | **Scenario-as-code API wrapper** (`hearth.scene(...)`) | 1 day, Mac | makes the landing-page snippet runnable; target representation for C1 |
+| A5 | WEEK5.md + WEEK6.md, tags `v0.5`/`v0.6`, spend ledger close-out | hours | sprint hygiene |
+
+## B. Data-quality improvements (next generation runs)
+
+| # | Item | Cost | Why |
+|---|------|------|-----|
+| B1 | **Startup-axis quantization fix**: cup scale/mass/friction sample once per env per run → any run has only `num_envs` body-variants (found via our own stats page, NOTES 2026-07-15). Batch-restart generation (e.g., 10×500 eps) or re-fire startup terms; else document "N body-variants/run" on the card | investigation ½ day | diversity claims must be honest; matters before any 10k-scale writeup number |
+| B2 | **Rim/handle grasp** for full-size mugs; un-cap the scale range | 1–2 days tuning | kills the "toy mug" realism critique (user QA, dataset-card limitation) |
+| B3 | 10k top-up (`fail_frac 0.3`, early-release ≤1.0 s already in) | ~$8 Lambda / ~$5 RunPod overnight | headline number, only if a conversation needs it |
+| B4 | RunPod A6000 trial (retry card first) — try 16 envs | ½ day timeboxed | −35% $/hr + possibly 2× envs on 48 GB VRAM |
+| B5 | Profile the single-converter 60 eps/hr floor (per-episode stats compute suspect) | ½ day | conversion is the scale bottleneck; 2× here halves big-run wall time |
+| B6 | Camera-frame hygiene: neighbor env's table edge visible at top of frame | minor | raise camera pitch or spacing; cosmetic |
+| B7 | Depth as a shipped premium stream (capture path already works) | design decision | product option; +104 MB/ep float16 |
+
+## C. Product bets (month 2+)
+
+| # | Item | Why |
+|---|------|-----|
+| C1 | **Prompt-to-data** (user idea 2026-07-15): natural-language request → LLM compiles to the A4 API → pipeline runs → viewer link back. "Data factory" becomes **data-on-request** | the demo that closes deals; phase-2 headline |
+| C2 | **BC policy proof** (week-6 stretch): LeRobot ACT on the 5k set; report in-sim success + validation action error | proves the full loop; needs a GPU day |
+| C3 | External-benchmark credibility: policies trained on hearth data, scored on LIBERO / RoboCasa | "their benchmark, our data" beats any self-defined metric |
+| C4 | Pouring (fluids) → cloth/deformables | the moat categories; PhD-friend's wheelhouse; forcing function for the commitment conversation |
+| C5 | On-policy correction loop (phase 2, MOPD-inspired) | recurring-revenue product; recruitment pitch |
+
+## Suggested order
+
+A1 → A2+A3 (one instance session) → A5 → **checkpoint meeting** → B1/B2 (next
+gen runs) → A4 → C2 → C1. B4 slips in before any B3-scale spend.
