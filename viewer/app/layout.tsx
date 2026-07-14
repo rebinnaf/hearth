@@ -17,6 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </a>
           <nav>
             <a href="/browse">Episodes</a>
+            <a href="/stats">Stats</a>
             <a href="/#dataset-card">Dataset card</a>
           </nav>
         </header>

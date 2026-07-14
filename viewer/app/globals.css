@@ -418,3 +418,38 @@ section.card code {
   margin-right: 7px;
   border: 1px solid rgba(255, 255, 255, 0.25);
 }
+
+/* ---------- stats ---------- */
+
+.charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.chart {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px 8px;
+}
+
+.chart h3 {
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.chart .legend {
+  display: flex;
+  gap: 16px;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+.chart .legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

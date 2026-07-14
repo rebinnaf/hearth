@@ -23,6 +23,12 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 **Spend:** whole overnight session (W3 D1 wrap → 5k shipped) = 13.8 h A10 ≈ **$10.40**; NFS now 43 GB ≈ $8.6/mo. Cost of the 5k set alone ≈ $7 ≈ **$1.40/1k episodes** with interleaved waves (vs $3/1k sequential estimate).
 
+### 2026-07-15 — W5 Day 1: viewer v1 + stats page; **data insight from our own charts**
+
+Viewer v1 (`viewer/`, Next.js): landing w/ dataset card + scenario-as-code teaser, `/browse` (thumb grid, filters, dual-cam modal), `/stats` (six charts computed from the manifest; palette validated w/ dataviz six-checks vs our dark surface). Headless-Chrome screenshots eyeballed — grid sells the randomization variety well.
+
+**Insight the histograms exposed:** `startup`/`prestartup`-mode axes (cup scale, mass, friction) are sampled **once per env per run** → a run at 8 envs contributes only 8 distinct values regardless of episode count; the 100-ep set's scale/mass histograms are 8 spikes, not distributions. Reset-mode axes (spawn, yaw, color, texture, light, cameras) resample every episode and look continuous. Implication for diversity claims + week-6 writeup: bulk runs should vary env seeds or restart in batches to widen per-env axes (the 5k run inherited the same 8-value quantization per axis!). Check whether Isaac Lab supports re-firing startup terms on schedule, else document as "8 body-variants per run" honestly.
+
 ### 2026-07-14 — Pipeline phase timings (optimization baseline, per user request)
 
 All on Lambda A10 (24 GB, 30 vCPU), 2×256² RGB cams, ~400 frames/ep. "Contended" = GPU sim and CPU converters sharing the box (by design — that's the interleave).
