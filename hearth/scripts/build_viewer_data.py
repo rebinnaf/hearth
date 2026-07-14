@@ -1,0 +1,100 @@
+"""Prepare a LeRobot v3 dataset for the hearth web viewer (week 5).
+
+Extracts per-episode MP4 clips (h264 — universal browser playback; source
+chunks are AV1 which Safari on most-Intel Macs can't decode) + a mid-episode
+thumbnail, and writes an episodes.json manifest combining episode metadata
+with the params.parquet sidecar.
+
+Runs anywhere with pandas + pyarrow + ffmpeg — deliberately NO lerobot import
+(works on the Intel Mac where lerobot can't install).
+
+    ~/.venvs/hearth-lerobot/bin/python hearth/scripts/build_viewer_data.py \
+        --dataset datasets/hearth-lift-cup-100ep --out viewer/public/data/lift-cup-100ep
+"""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+
+
+def clip(src: Path, start: float, end: float, dst: Path):
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-ss", str(start), "-to", str(end), "-i", str(src),
+         "-c:v", "libx264", "-crf", "21", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+         "-movflags", "+faststart", str(dst)],
+        check=True,
+    )
+
+
+def thumb(src: Path, at: float, dst: Path):
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-ss", str(at), "-i", str(src),
+         "-frames:v", "1", "-q:v", "4", str(dst)],
+        check=True,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", type=str, required=True)
+    parser.add_argument("--out", type=str, required=True)
+    parser.add_argument("--limit", type=int, default=None, help="only first N episodes (dev)")
+    args = parser.parse_args()
+
+    ds, out = Path(args.dataset), Path(args.out)
+    (out / "clips").mkdir(parents=True, exist_ok=True)
+    (out / "thumbs").mkdir(exist_ok=True)
+
+    meta = pd.concat(
+        [pd.read_parquet(f) for f in sorted((ds / "meta" / "episodes").rglob("*.parquet"))],
+        ignore_index=True,
+    )
+    params = pd.read_parquet(ds / "params.parquet")
+    info = json.loads((ds / "meta" / "info.json").read_text())
+    cams = [k.removeprefix("observation.images.") for k in info["features"] if k.startswith("observation.images.")]
+
+    episodes = []
+    n = len(meta) if args.limit is None else min(args.limit, len(meta))
+    for i in range(n):
+        row = meta.iloc[i]
+        ep = int(row["episode_index"])
+        for cam in cams:
+            src = ds / "videos" / f"observation.images.{cam}" / f"chunk-{int(row[f'videos/observation.images.{cam}/chunk_index']):03d}" / f"file-{int(row[f'videos/observation.images.{cam}/file_index']):03d}.mp4"
+            t0 = float(row[f"videos/observation.images.{cam}/from_timestamp"])
+            t1 = float(row[f"videos/observation.images.{cam}/to_timestamp"])
+            clip(src, t0, t1, out / "clips" / f"ep{ep:05d}_{cam}.mp4")
+            if cam == cams[0]:
+                thumb(src, t0 + 0.6 * (t1 - t0), out / "thumbs" / f"ep{ep:05d}.jpg")
+
+        p = params[params.episode_index == ep]
+        rec = {"episode_index": ep, "length_s": round(float(row["length"]) / info["fps"], 2), "cams": cams}
+        if len(p):
+            d = json.loads(p.iloc[0]["params_json"]) if "params_json" in p.columns else {}
+            rec.update(
+                {
+                    "success": bool(p.iloc[0]["success"]),
+                    "failure_mode": d.get("failure_mode", str(p.iloc[0].get("failure_mode", "none"))),
+                    "params": d,
+                }
+            )
+        episodes.append(rec)
+        if ep % 20 == 0:
+            print(f"episode {ep} done", flush=True)
+
+    manifest = {
+        "name": ds.name,
+        "fps": info["fps"],
+        "total_episodes": info["total_episodes"],
+        "total_frames": info["total_frames"],
+        "cams": cams,
+        "episodes": episodes,
+    }
+    (out / "episodes.json").write_text(json.dumps(manifest))
+    print(f"VIEWER_DATA_OK: {n} episodes -> {out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
