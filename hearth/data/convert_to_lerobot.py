@@ -40,13 +40,20 @@ def main():
     parser.add_argument("--out", type=str, required=True, help="dataset output dir")
     parser.add_argument("--repo_id", type=str, default="hearth/lift-cup")
     parser.add_argument("--overwrite", action="store_true", help="delete an existing --out first")
+    parser.add_argument(
+        "--vcodec", type=str, default="libsvtav1",
+        help="video codec (h264_nvenc is faster but visibly softer at 256² — NOTES.md week 3)",
+    )
+    parser.add_argument("--start", type=int, default=0, help="first episode index (for parallel sharding)")
+    parser.add_argument("--end", type=int, default=None, help="one past the last episode index")
     args = parser.parse_args()
 
     src, out = Path(args.src), Path(args.out)
     meta = json.loads((src / "meta.json").read_text())
     episodes = [json.loads(line) for line in (src / "episodes.jsonl").read_text().splitlines()]
+    episodes = episodes[args.start : args.end]
     if not episodes:
-        raise SystemExit(f"no episodes in {src}")
+        raise SystemExit(f"no episodes in {src} (range {args.start}:{args.end})")
 
     if out.exists():
         if not args.overwrite:
@@ -81,28 +88,39 @@ def main():
         root=out,
         features=features,
         robot_type="franka",
+        vcodec=args.vcodec,
     )
 
     params_rows = []
+    skipped = []
     for ep in episodes:
-        data = np.load(src / ep["file"])
-        length = ep["length"]
-        for t in range(length):
-            frame = {
-                "observation.state": data["state"][t],
-                "action": data["action"][t],
-                "task": ep["task"],
-            }
-            for cam in meta["cameras"]:
-                frame[f"observation.images.{cam}"] = data[f"rgb_{cam}"][t]
-            dataset.add_frame(frame)
-        dataset.save_episode()
+        try:
+            data = np.load(src / ep["file"])
+            length = ep["length"]
+            for t in range(length):
+                frame = {
+                    "observation.state": data["state"][t],
+                    "action": data["action"][t],
+                    "task": ep["task"],
+                }
+                for cam in meta["cameras"]:
+                    frame[f"observation.images.{cam}"] = data[f"rgb_{cam}"][t]
+                dataset.add_frame(frame)
+            dataset.save_episode()
+        except Exception as e:  # one bad episode must not poison a bulk run
+            print(f"SKIPPED episode {ep['episode_index']}: {type(e).__name__}: {e}", flush=True)
+            skipped.append(ep["episode_index"])
+            dataset.clear_episode_buffer()
+            continue
         # promote every randomization param to its own column (week-5 filtering);
         # params_json keeps full fidelity
         promoted = pd.json_normalize(ep["params"]).iloc[0].to_dict() if ep["params"] else {}
         params_rows.append(
             {
-                "episode_index": ep["episode_index"],
+                # index within THIS dataset (skips shift it) — the join key for the loader.
+                # source_episode_index preserves the recording-run identity.
+                "episode_index": len(params_rows),
+                "source_episode_index": ep["episode_index"],
                 "success": ep["success"],
                 "length": length,
                 **promoted,
@@ -110,6 +128,8 @@ def main():
             }
         )
         print(f"converted episode {ep['episode_index']} ({length} frames)", flush=True)
+    if skipped:
+        (out / "skipped_episodes.json").write_text(json.dumps(skipped))
 
     dataset.finalize()
     pd.DataFrame(params_rows).to_parquet(out / "params.parquet", index=False)
