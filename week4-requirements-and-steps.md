@@ -94,6 +94,26 @@ writeup. Exit: **10k-episode dataset + cost figure.**
 Stats tables, known issues, week-5 entry points (the viewer reads
 params.parquet — confirm column set is frozen).
 
+### Post-QA additions (2026-07-15, from user review of the 5k set)
+
+User verdict on failure episodes: content ✅, but 256² looks poor to human
+eyes. Decision: training sets stay 256² (policy-standard, matches
+ACT/diffusion-policy inputs); human-facing surfaces get a high-res showcase.
+
+1. **Camera resolution is now a knob** (`CamCfg` / `HEARTH_CAM_RES` /
+   `run_grasp.py --cam_res`) — done, also a scenario-as-code selling point
+   for the week-5 card.
+2. **Next instance session (can fold into the 10k top-up):**
+   - benchmark 512² recording throughput (expect 3–4× pixel cost; measure,
+     don't guess — goes in the timings table);
+   - generate a **512² showcase set** (~200–500 eps, `fail_frac 0.3`) for the
+     week-5 viewer + week-6 video (~$1–2 at measured rates; intermediates
+     ~630 MB/ep → 500 eps ≈ 315 GB, fits local disk);
+   - 10k top-up at 256² with **fail_frac 0.3** and the tightened early-release
+     window (≤1.0 s, applied in GraspCfg) → ~20–26% failure mix.
+3. Storage note for 10k: 1.57 TB intermediates > free disk → the batched
+   generate→convert→delete orchestration (§1.2) becomes mandatory there.
+
 ## 3. Pitfalls to expect
 - Failure modes that look fake (arm teleports, physics pops) — tune ranges,
   QA pixels, not just labels.

@@ -57,8 +57,21 @@ class CupCfg:
     mass_kg: float = 0.3
 
 
+@configclass
+class CamCfg:
+    """Camera tunables. 256 = policy-training standard (ACT/diffusion-policy
+    input sizes); bump to 512 for human-facing showcase sets — expect a
+    significant eps/hr hit (3-4x the pixels) and ~4x intermediate size.
+    Override per run without code edits: HEARTH_CAM_RES=512 (or
+    `run_grasp.py --cam_res 512`)."""
+
+    width: int = 256
+    height: int = 256
+
+
 CUP = CupCfg()
 RAND = RandomizationCfg()
+CAM = CamCfg()
 
 
 def _look_at_quat(eye, target, up=(0.0, 0.0, 1.0)):
@@ -225,10 +238,11 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
         # --- cameras (week-2 day 3) ---
         # HEARTH_CAMERAS=0/1/2 (default 2) — mainly for throughput comparison runs
         _num_cams = int(os.environ.get("HEARTH_CAMERAS", "2"))
+        _cam_res = int(os.environ.get("HEARTH_CAM_RES", "0"))
         _cam_kwargs = dict(
             data_types=["rgb", "distance_to_image_plane"],
-            width=256,
-            height=256,
+            width=_cam_res or CAM.width,
+            height=_cam_res or CAM.height,
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=18.0, focus_distance=400.0, clipping_range=(0.1, 5.0)
             ),

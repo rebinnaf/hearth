@@ -52,7 +52,10 @@ class GraspCfg:
     fail_frac: float = 0.0
     fail_offset_m: tuple[float, float] = (0.02, 0.05)  # offset_grasp: lateral miss distance
     fail_shallow_m: tuple[float, float] = (0.02, 0.04)  # shallow_descend: stop short of grasp z
-    fail_release_s: tuple[float, float] = (0.3, 1.5)  # early_release: delay after LIFT begins
+    # early_release: delay after LIFT begins. Capped at 1.0 s: in the 5k run the
+    # 1.5 s tail let 20% of releases land AFTER the 60-step success latch
+    # ("success" episodes ending in a drop — see NOTES 2026-07-14)
+    fail_release_s: tuple[float, float] = (0.3, 1.0)
 
 
 # failure modes

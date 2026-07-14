@@ -17,8 +17,14 @@ parser.add_argument("--video", type=str, default=None, help="record MP4s of the 
 parser.add_argument("--record", type=str, default=None, help="record episodes as pipeline intermediates into this folder (stage 1 of 2; see hearth/data/)")
 parser.add_argument("--record_depth", action="store_true", help="also record float16 depth into the intermediates")
 parser.add_argument("--fail_frac", type=float, default=0.0, help="fraction of episodes given an injected failure (offset/early-release/shallow, evenly split)")
+parser.add_argument("--cam_res", type=int, default=0, help="square camera resolution override (default: CamCfg, 256; 512 for showcase sets)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+if args_cli.cam_res:
+    import os
+
+    # must land before parse_env_cfg instantiates the env cfg
+    os.environ["HEARTH_CAM_RES"] = str(args_cli.cam_res)
 if args_cli.video and args_cli.record:
     parser.error("--video and --record are mutually exclusive")
 if args_cli.video or args_cli.record:
