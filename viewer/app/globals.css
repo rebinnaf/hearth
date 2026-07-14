@@ -453,3 +453,17 @@ section.card code {
   align-items: center;
   gap: 5px;
 }
+
+.empty-state {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--text-dim);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+
+.empty-state p {
+  margin: 8px 0 16px;
+  font-size: 0.9rem;
+}

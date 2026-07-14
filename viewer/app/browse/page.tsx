@@ -67,6 +67,18 @@ export default function Browse() {
     return [...s].sort();
   }, [manifest]);
 
+  // only offer failure modes that exist in the loaded set — the 100-ep demo
+  // set is 100% success, and dead options read as broken filters
+  const modes = useMemo(() => {
+    if (!manifest) return [];
+    return [...new Set(manifest.episodes.map((e) => e.failure_mode ?? "none"))].sort();
+  }, [manifest]);
+
+  const nFailures = useMemo(
+    () => (manifest ? manifest.episodes.filter((e) => !e.success).length : 0),
+    [manifest]
+  );
+
   const filtered = useMemo(() => {
     if (!manifest) return [];
     return manifest.episodes.filter((ep) => {
@@ -92,19 +104,22 @@ export default function Browse() {
             <select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
               <option value="all">All</option>
               <option value="success">Success</option>
-              <option value="failure">Failure</option>
+              <option value="failure">Failure ({nFailures})</option>
             </select>
           </div>
-          <div>
-            <label>Failure mode</label>
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="all">All</option>
-              <option value="none">none (natural)</option>
-              <option value="offset_grasp">offset_grasp</option>
-              <option value="early_release">early_release</option>
-              <option value="shallow_descend">shallow_descend</option>
-            </select>
-          </div>
+          {modes.length > 1 && (
+            <div>
+              <label>Failure mode</label>
+              <select value={mode} onChange={(e) => setMode(e.target.value)}>
+                <option value="all">All</option>
+                {modes.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label>Table texture</label>
             <select value={texture} onChange={(e) => setTexture(e.target.value)}>
@@ -135,6 +150,27 @@ export default function Browse() {
         </aside>
 
         <div className="grid">
+          {filtered.length === 0 && (
+            <div className="empty-state">
+              <strong>No episodes match these filters.</strong>
+              <p>
+                This set contains {nFailures} failure episodes
+                {nFailures === 0 && " — the 100-ep demo set is 100% success; the 5k production set carries the labeled failures"}
+                .
+              </p>
+              <button
+                className="btn"
+                onClick={() => {
+                  setOutcome("all");
+                  setMode("all");
+                  setTexture("all");
+                  setMaxScale(1);
+                }}
+              >
+                Reset filters
+              </button>
+            </div>
+          )}
           {filtered.map((ep) => (
             <div key={ep.episode_index} className="ep-card" onClick={() => setOpen(ep)}>
               <img

@@ -10,7 +10,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>
+      {/* suppressHydrationWarning: browser extensions (Grammarly, dark-mode
+          tools, …) inject attributes into <body> before React hydrates and
+          trigger the mismatch warning — suppress it on this one node only */}
+      <body suppressHydrationWarning>
         <header className="site-header">
           <a href="/" className="brand">
             hearth<span className="brand-dot">.</span>
