@@ -31,6 +31,8 @@ def main():
     parser.add_argument("--vcodec", type=str, default="libsvtav1")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--keep_shards", action="store_true", help="don't delete shard datasets after aggregation")
+    parser.add_argument("--start", type=int, default=0, help="first episode (wave conversion while recording continues)")
+    parser.add_argument("--end", type=int, default=None, help="one past the last episode")
     args = parser.parse_args()
 
     src, out = Path(args.src), Path(args.out)
@@ -39,7 +41,9 @@ def main():
             raise SystemExit(f"{out} exists — pass --overwrite")
         shutil.rmtree(out)
 
-    n_eps = len((src / "episodes.jsonl").read_text().splitlines())
+    total = len((src / "episodes.jsonl").read_text().splitlines())
+    lo, hi = args.start, min(args.end, total) if args.end is not None else total
+    n_eps = hi - lo
     workers = min(args.workers, n_eps)
     per = -(-n_eps // workers)  # ceil
     shard_root = out.parent / (out.name + ".shards")
@@ -53,7 +57,7 @@ def main():
     shards = []
     converter = Path(__file__).parent / "convert_to_lerobot.py"
     for w in range(workers):
-        start, end = w * per, min((w + 1) * per, n_eps)
+        start, end = lo + w * per, min(lo + (w + 1) * per, hi)
         if start >= end:
             break
         shard = shard_root / f"shard-{w:03d}"
