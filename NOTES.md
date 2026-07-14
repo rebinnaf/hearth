@@ -14,6 +14,29 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 ## Log
 
+### 2026-07-14 (overnight) — W3 Days 4+5 ✅ → **WEEK 3 COMPLETE** · W4 Days 1+2 ✅
+
+**Day 4 (100-ep dataset):** 100/100 success, **1,302 eps/hr recording** (= no-record baseline → zero recording tax), 15 GB intermediates, converted via 8 parallel shards in 20 min (**301 eps/hr**), 39,992 frames / 290 MB, decode **529 frames/s** shuffled, params 100 rows. On NFS (`datasets/hearth-lift-cup-100ep`) + Mac. Cost ≈ $3/1k episodes. DATASET.md finalized; WEEK3.md written; tag `v0.3-week3`.
+
+**W4 Day 1 (failure injection):** `GraspCfg.fail_frac` + 3 modes in the controller, sampled per episode, params in PARAMS. 24-ep pilot @ 0.5: none 15/15 ok, early_release 3/3 fail (release window always beats the 60-step success latch by construction), offset_grasp 1/2, shallow_descend 2/4 — near-misses that sometimes succeed = realistic. **25% actual failure rate → use fail_frac 0.4 for ~20–27%.** Frame-strip QA (my eyes): drops/misses/shallow stops all physically plausible; .rrd exports for user re-check. One DESCEND timeout = offset gripper meeting the table (realistic).
+
+**W4 Day 2 (parallel conversion):** `hearth/data/convert_parallel.py` — see investigation entry below. Corrupt-episode skip + params reindexing (`episode_index` = dataset position, `source_episode_index` = recording identity).
+
+**5k production run** launched with `fail_frac 0.4` (5k not 10k: intermediates 785 GB fit the 1.3 TB local disk without batch-delete machinery; 10k top-up is a proven-orchestrator exercise for daylight).
+
+### 2026-07-14 (overnight) — Conversion-throughput investigation (feeds week-4 §1.2/§1.3)
+
+Question: single-process stage-2 conversion runs ~55–60 eps/hr — generation is 1,300. What's the lever for 10k?
+
+Measured (10-ep intermediates, local disk, A10 box, 30 vCPU):
+- **streaming_encoding=True: ~40 eps/hr — WORSE** (single encoder thread per cam, ~1.2 cores total). Killed.
+- **h264_nvenc (GPU encode): no speedup** (~52 eps/hr) — proves **encoding was never the bottleneck**; the time is per-episode stats + arrow map + PNG staging (process runs ~0.7–2 cores). NVENC also visibly softer at 256² (PSNR 36.5 dB vs SVT-AV1's 41.3, marble texture smears; QA frames compared side-by-side) and 20× smaller files. **Decision: keep libsvtav1.**
+- image_writer_processes/threads (async staging): no material change — staging isn't the wall either.
+- **The lever: episode-level parallelism.** lerobot 0.4.4 ships an official `aggregate_datasets` (multi-dataset merge). New `hearth/data/convert_parallel.py`: N converter shards on contiguous episode ranges → aggregate → params.parquet rebuilt with global indices (a skipped/corrupt episode shifts indices, so params are numbered by dataset position; `source_episode_index` keeps run identity; converter now skips corrupt episodes instead of dying).
+- First full-scale validation = the week-3 100-ep set itself (8 workers): result in the Day-4 entry below.
+
+Ops note: foreground command cap is 10 min — long benches go to background tasks (one bench got SIGTERM'd at 10:00 and read as "slow" until rerun properly).
+
 ### 2026-07-14 — Week 3 Day 2 ✅ (EpisodeRecorder + --record; alignment PROVEN; 10-ep dataset)
 
 **Code:** `hearth/data/recorder.py` (stage-1 EpisodeRecorder: per-env RAM buffers → npz per episode + episodes.jsonl manifest + meta.json; stale-frame stats per episode), `hearth/data/convert_to_lerobot.py` (stage 2, lerobot env: npz → LeRobotDataset v3 + `params.parquet` sidecar with every randomization param promoted to a filterable column), `hearth/data/check_alignment.py` (obs/action alignment witnesses), `run_grasp.py --record <dir>` (+ `--record_depth`).
