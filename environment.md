@@ -120,6 +120,30 @@ python scripts/environments/state_machine/lift_cube_sm.py --num_envs 1
 - On a fresh instance, restore order: apt driver + graphics libs (above), rsync caches back,
   conda already on NFS — total ~15 min.
 
+## lerobot install — 2026-07-13/14 (Week 3 Day 1): TWO-STAGE, separate env
+
+**One-stage (lerobot inside the `hearth` env) is impossible.** Proven, not guessed:
+
+- `isaaclab` 0.54.2 hard-requires `numpy<2` and `gymnasium==1.2.1`.
+- `lerobot` 0.4.4 (v3 dataset format — the one we need) effectively requires numpy≥2;
+  with numpy pinned to 1.26 pip backtracks to lerobot **0.3.3** (obsolete v2 format) AND
+  downgrades gymnasium to 0.29.1, breaking isaaclab. Two independent conflict axes.
+- Tried it live: the 0.3.3 install was rolled back to an exact `pip freeze` snapshot
+  (`instance-state/hearth-env-before-lerobot-20260713.txt`); restore verified byte-for-byte
+  (`ENV_RESTORED_EXACT`) + isaaclab import OK. Keep taking a freeze snapshot before any
+  experimental pip install in the `hearth` env — it made the rollback trivial.
+
+**Resolution: two-stage pipeline** (the week-3 plan's designed fallback):
+- Sim (`hearth` env, torch 2.7.0+cu128, numpy 1.26) never imports lerobot.
+- Dataset writing runs in a dedicated conda env **`lerobot`** on NFS:
+  python 3.11, `lerobot==0.4.4`, torch 2.10.0+cu128, numpy 2.2.6.
+
+Gotcha from the first (interrupted) attempt at this env: a pip install killed mid-flight
+on NFS leaves *corrupted* packages (missing files, broken RECORD metadata — symptoms:
+`ImportError ... (unknown location)`, `AttributeError: module 'httpx' has no attribute ...`).
+Repairing package-by-package is whack-a-mole; `conda env remove` + recreate is the fix
+(pip wheel cache makes the rebuild fast).
+
 ## Verification — Day 1
 
 ```bash

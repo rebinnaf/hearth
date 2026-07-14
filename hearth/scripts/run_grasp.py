@@ -14,9 +14,13 @@ parser.add_argument("--num_envs", type=int, default=1)
 parser.add_argument("--episodes", type=int, default=5, help="total episodes across all envs")
 parser.add_argument("--fixed", action="store_true", help="disable cup spawn randomization")
 parser.add_argument("--video", type=str, default=None, help="record MP4s of the episodes into this folder")
+parser.add_argument("--record", type=str, default=None, help="record episodes as pipeline intermediates into this folder (stage 1 of 2; see hearth/data/)")
+parser.add_argument("--record_depth", action="store_true", help="also record float16 depth into the intermediates")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.video:
+if args_cli.video and args_cli.record:
+    parser.error("--video and --record are mutually exclusive")
+if args_cli.video or args_cli.record:
     args_cli.enable_cameras = True
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -27,6 +31,7 @@ import gymnasium as gym
 import torch
 
 import hearth.tasks  # noqa: F401
+from hearth.data.recorder import EpisodeRecorder
 from hearth.tasks.lift_cup.events import param_store
 from hearth.tasks.lift_cup.grasp_controller import CLOSE, HOME, GraspCfg, GraspController
 from hearth.utils.success import SuccessCfg, SuccessTracker
@@ -95,6 +100,59 @@ def main():
     controller = GraspController(GraspCfg(), num_envs, step_dt, device)
     tracker = SuccessTracker(SuccessCfg(), num_envs, device)
     finger_joint_ids, _ = scene["robot"].find_joints("panda_finger.*")
+    arm_joint_ids, _ = scene["robot"].find_joints("panda_joint.*")
+
+    recorder = None
+    if args_cli.record:
+        fps = 1.0 / step_dt
+        assert abs(fps - round(fps)) < 1e-6, f"non-integer fps {fps} — check sim.dt/decimation"
+        cam_names = [c for c in ("cam_front", "cam_side") if c in scene.sensors]
+        assert cam_names, "--record needs at least one camera in the scene"
+        print(
+            f"RECORDING: cams={cam_names} fps={round(fps)} "
+            f"render_interval={env_cfg.sim.render_interval} decimation={env_cfg.decimation}",
+            flush=True,
+        )
+        recorder = EpisodeRecorder(
+            out_dir=args_cli.record,
+            num_envs=num_envs,
+            fps=round(fps),
+            task="pick up the cup and lift it",
+            camera_names=cam_names,
+            record_depth=args_cli.record_depth,
+        )
+        rgb_checked = False
+
+        def capture_obs(ee_pos: torch.Tensor, ee_quat: torch.Tensor):
+            """Camera images + 16-d proprio, read at the same sim state the controller saw."""
+            nonlocal rgb_checked
+            rgb, depth = {}, {}
+            for cam in cam_names:
+                out = scene[cam].data.output
+                img = out["rgb"][..., :3]
+                if not rgb_checked:  # decide dtype at the recorder boundary, assert once per run
+                    assert not img.dtype.is_floating_point or img.max() > 1.5, (
+                        f"rgb is float in 0-1 ({img.dtype}, max {img.max():.3f}) — scaling needed"
+                    )
+                    rgb_checked = True
+                rgb[cam] = img.to(torch.uint8).cpu().numpy()
+                if args_cli.record_depth:
+                    depth[cam] = out["distance_to_image_plane"].squeeze(-1).cpu().numpy()
+            state = (
+                torch.cat(
+                    [
+                        scene["robot"].data.joint_pos[:, arm_joint_ids],
+                        scene["robot"].data.joint_pos[:, finger_joint_ids],
+                        ee_pos,
+                        ee_quat,
+                    ],
+                    dim=-1,
+                )
+                .float()
+                .cpu()
+                .numpy()
+            )
+            return rgb, state, depth
 
     def cup_z_local():
         return (scene["object"].data.root_pos_w - scene.env_origins)[:, 2]
@@ -106,11 +164,41 @@ def main():
     timeout_episodes = 0
     actions = torch.zeros((num_envs, 8), device=device)
     actions[:, 3] = 1.0  # identity quat until first compute
+    actions[:, 7] = 1.0  # gripper open — 0.0 reads as a close command (binary term)
 
     with torch.inference_mode():
         while len(results) < args_cli.episodes:
             _, _, terminated, truncated, _ = env.step(actions)
             dones = (terminated | truncated).squeeze(-1) if terminated.ndim > 1 else (terminated | truncated)
+
+            # handle done envs BEFORE computing new actions: the sim state we read
+            # below is already post-reset for them (auto-reset happens inside step),
+            # so (a) their buffered episode is flushed without the post-reset frame,
+            # (b) the controller is back in HOME before it computes — previously the
+            # first applied action of a new episode came from the stale HOLD state
+            if dones.any():
+                done_ids = dones.nonzero(as_tuple=False).squeeze(-1)
+                for i in done_ids.tolist():
+                    ok = bool(tracker.succeeded[i])
+                    results.append(ok)
+                    had_timeout = int(controller.timeouts[i]) > 0
+                    timeout_episodes += int(had_timeout)
+                    print(
+                        f"episode {len(results):3d} | env {i} | "
+                        f"{'SUCCESS' if ok else 'FAIL'}{' (state timeouts!)' if had_timeout else ''}",
+                        flush=True,
+                    )
+                    record = {"episode": len(results), "env": i, "success": ok}
+                    record.update(episode_params.get(i, {}))
+                    print("PARAMS " + json.dumps(record), flush=True)
+                    if recorder is not None:
+                        recorder.flush(i, ok, episode_params.get(i, {}))
+                    if len(results) >= args_cli.episodes:
+                        break
+                controller.reset_idx(done_ids)
+                tracker.reset_idx(done_ids)
+                if len(results) >= args_cli.episodes:
+                    break
 
             ee_pos = scene["ee_frame"].data.target_pos_w[..., 0, :] - scene.env_origins
             cup_pos = scene["object"].data.root_pos_w - scene.env_origins
@@ -129,25 +217,12 @@ def main():
             finger_gap = scene["robot"].data.joint_pos[:, finger_joint_ids].sum(dim=-1)
             tracker.update(cup_z_local(), controller.state >= CLOSE, finger_gap)
 
-            if dones.any():
-                done_ids = dones.nonzero(as_tuple=False).squeeze(-1)
-                for i in done_ids.tolist():
-                    ok = bool(tracker.succeeded[i])
-                    results.append(ok)
-                    had_timeout = int(controller.timeouts[i]) > 0
-                    timeout_episodes += int(had_timeout)
-                    print(
-                        f"episode {len(results):3d} | env {i} | "
-                        f"{'SUCCESS' if ok else 'FAIL'}{' (state timeouts!)' if had_timeout else ''}",
-                        flush=True,
-                    )
-                    record = {"episode": len(results), "env": i, "success": ok}
-                    record.update(episode_params.get(i, {}))
-                    print("PARAMS " + json.dumps(record), flush=True)
-                    if len(results) >= args_cli.episodes:
-                        break
-                controller.reset_idx(done_ids)
-                tracker.reset_idx(done_ids)
+            # frame = (obs_t, action_t): action_t was computed from this state and is
+            # applied at the next env.step — the alignment contract in recorder.py
+            if recorder is not None:
+                ee_quat = scene["ee_frame"].data.target_quat_w[..., 0, :]
+                rgb, state, depth = capture_obs(ee_pos, ee_quat)
+                recorder.add_frames(rgb, state, actions.float().cpu().numpy(), depth)
 
     n = len(results)
     rate = sum(results) / n if n else 0.0
@@ -156,6 +231,8 @@ def main():
     stalls = {state_names[i]: int(c) for i, c in enumerate(controller.timeouts_by_state) if c > 0}
     print(f"timeouts by state: {stalls or 'none'}", flush=True)
 
+    if recorder is not None:
+        recorder.close()
     env.close()
 
 

@@ -6,7 +6,12 @@
 
 ---
 
-## Current state (updated 2026-07-11 end of day: **WEEK 2 COMPLETE** — next: Week 3, LeRobot data pipeline)
+## Current state (updated 2026-07-14: **W3 Day 2 COMPLETE** — next: Day 3, round-trip + visualizer QA)
+
+- **W3 Day 2** ✅ (2026-07-14) — `hearth/data/` recorder + converter + alignment checker; `run_grasp.py --record`. **Obs/action alignment proven** (gripper-causality + HOME-echo witnesses; two real bugs found & fixed: dummy-action gripper close, stale-HOLD first action). **10-ep dataset on NFS** (`datasets/hearth-lift-cup-10ep`): loader-verified, 9/10 success (failure kept), params.parquet with filterable columns. Depth: +104 MB/ep → ship RGB-only (capture path works). Numbers + gotchas in NOTES.md.
+- **W3 Day 1** ✅ (2026-07-13/14) — **two-stage pipeline decided by necessity**: `isaaclab` pins `numpy<2` + `gymnasium==1.2.1`, irreconcilable with lerobot 0.4.4 (v3). New conda env `lerobot` on NFS (lerobot 0.4.4, torch 2.10, numpy 2.2.6); `hearth` sim env untouched (verified against freeze snapshot after a rolled-back one-stage attempt). Spike ✅: v3 write → `finalize()` → load → decode → **params sidecar** (`params.parquet` keyed by `episode_index` — `save_episode()` has no custom columns). Loader returns CHW float32; codec = SVT-AV1. Details: NOTES.md + environment.md.
+- **W3 Day 3 next:** DataLoader batch iteration + dtype/range checks (instance), then LeRobot visualizer pixel-QA on the 10-ep set (Mac or port-forward — needs user's eyes), fix what the round-trip exposes.
+- **Instance state:** Lambda A10 at 159.54.178.170 was ON for this session — terminate if stepping away (or continue to Day 3).
 
 - **W2 Day 1** ✅ — physics randomization (yaw/scale/mass/friction via event manager, ranges in `randomization.py`): **19/20 (95%)**. Cup scale capped at 0.82 (gripper-width collision — NOTES.md).
 - **W2 Day 2** ✅ — appearance randomization (cup color, 8 table textures, per-env key light via custom term in `events.py`): **9/10 (90%)**, visually verified on stream. Table is now a kinematic-RigidObject slab (texture term needs `.cfg`; old table was instanceable).

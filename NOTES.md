@@ -14,6 +14,43 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 ## Log
 
+### 2026-07-14 — Week 3 Day 2 ✅ (EpisodeRecorder + --record; alignment PROVEN; 10-ep dataset)
+
+**Code:** `hearth/data/recorder.py` (stage-1 EpisodeRecorder: per-env RAM buffers → npz per episode + episodes.jsonl manifest + meta.json; stale-frame stats per episode), `hearth/data/convert_to_lerobot.py` (stage 2, lerobot env: npz → LeRobotDataset v3 + `params.parquet` sidecar with every randomization param promoted to a filterable column), `hearth/data/check_alignment.py` (obs/action alignment witnesses), `run_grasp.py --record <dir>` (+ `--record_depth`).
+
+**Two real bugs found by the alignment check (both fixed):**
+1. The pre-loop dummy action had gripper=0.0 → the binary action term read it as CLOSE, so each env's first episode opened with a one-step gripper twitch. Dummy now commands open (+1).
+2. The first *applied* action of every new episode was computed from the previous episode's stale HOLD state (closed gripper, old lift target) — the done-handling ran after `controller.compute`. Loop reordered: flush + reset BEFORE compute; post-reset obs now pairs with a fresh HOME action and belongs to the next episode, per the recorder's alignment contract.
+
+**Alignment proof (plan's scariest exit criterion):** two witnesses on real episodes —
+- gripper causality: close command at step t, finger gap first drops at t+1 (traced, asserted);
+- HOME echo: during HOME the action target echoes the same-step EE pos *exactly* (err 0.0), while a ±1-step shift would show ~1.2e-2 m (the arm drifts ~1 cm/step in HOME — see below). Off-by-one is ruled out quantitatively.
+
+**HOME drift (documented curiosity, not a bug):** during HOME the controller holds "current pose" — a moving target — and the ee_frame offset (0.1034) vs IK body offset (0.107) mismatch gives a persistent pull; net ~1 cm/step glide until PRE_GRASP overrides it. Faithfully recorded, consistent obs↔action, and it's what makes the HOME-echo witness sharp. HOME/settle frames are included in episodes (policy should learn stillness too).
+
+**Numbers:**
+- Intermediates: **157 MB/ep** (2×256² RGB uncompressed npz, ~400 frames); +**104 MB/ep** if `--record_depth` (float16, 2 cams) → §1.2 depth decision confirmed: **(c) RGB-only for the demo dataset**, capture path kept working.
+- Converted dataset: **~87 MB / 10 eps** (~45:1 vs intermediates; SVT-AV1).
+- Throughput with recording: 583 eps/hr @ 4 envs wall-clock incl. boot (vs 1,300 @ 8 envs without recording — clean comparison comes with the Day-4 100-ep run at 8 envs).
+- 10-ep run: 9/10 success — the natural failure is kept (failures are data).
+- Loader check on NFS dataset: 10 eps / 3,996 frames, img CHW float32 [0.09, 0.99], state (16,), action (8,), params 10 rows ✓.
+
+**Ops gotchas re-learned:** (1) pgrep/pkill self-match — a watcher loop `while pgrep -f <pattern>` matches ITSELF (ops-notes bracket trick applies to watchers too; cost 25 min of phantom "still running"); (2) lerobot conversion stages PNGs before encoding — pointing `--out` at NFS made 10 eps take ~15 min vs ~3 min for 4 eps on local disk → **week-4 rule: convert on local disk, move the finished dataset to NFS** (or try lerobot 0.4.4 `streaming_encoding=True`).
+
+### 2026-07-13/14 — Week 3 Day 1 ✅ (lerobot install + API spike; TWO-STAGE decided)
+
+**Install decision — two-stage pipeline, by necessity** (details in environment.md): one-stage is impossible on two axes. `isaaclab` pins `numpy<2` + `gymnasium==1.2.1`; `lerobot` 0.4.4 (v3 format) needs numpy≥2, and *every* lerobot version conflicts on gymnasium (0.4.4 wants <1.0). With numpy constrained, pip silently backtracked to lerobot **0.3.3** (obsolete v2 format!) and downgraded gymnasium under isaaclab — caught it, rolled the `hearth` env back to an exact freeze snapshot (`ENV_RESTORED_EXACT`, isaaclab import verified). New env `lerobot` on NFS: py3.11, lerobot 0.4.4, torch 2.10, numpy 2.2.6. Sim env and dataset-writer env never share a process.
+
+**Spike ✅ (`hearth/scripts/lerobot_spike.py`, runs in the `lerobot` env):** 2 synthetic episodes → v3 layout on disk (chunked parquet + `meta/episodes` + MP4) → loads back with correct shapes → video decodes → **params sidecar round-trips**. Findings that shape Day 2:
+
+- **`dataset.finalize()` is mandatory** after the last `save_episode()`: episode metadata is buffered (default `metadata_buffer_size=10`) and parquet writers stay open. Without it the dataset looks incomplete and the loader silently falls back to a HuggingFace Hub fetch → confusing 401. (Cost an hour: post-mortem the files looked fine because process-exit destructors had flushed them.)
+- **`save_episode()` takes no custom columns** → PARAMS + success ship as **`params.parquet` sidecar** keyed by `episode_index` (the plan's §1.2 fallback, now confirmed as the design).
+- Loader returns images as **CHW float32** (not HWC uint8) — remember for Day-3 dtype/range checks.
+- v3 default codec is **SVT-AV1** (not h264); fine per plan (follow LeRobot conventions), note for the decode-throughput measurement on Day 4.
+- Env-ops gotcha: a pip install interrupted mid-flight on NFS leaves corrupted packages with misleading errors (`unknown location`, missing attrs). Don't repair package-by-package — nuke and recreate the env (wheel cache makes it fast). The half-broken `lerobot` env this session inherited came from exactly that.
+
+Day-1 exit criterion met: spike dataset creates + loads via `LeRobotDataset(...)` with correctly-shaped tensors. Next: Day 2 — `EpisodeRecorder` + `--record` (obs/action alignment + stale-frame check + depth decision).
+
 ### 2026-07-11 — Week 2 Day 5 ✅ → WEEK 2 DONE (a week ahead of plan)
 
 WEEK2.md written; exit checklist all green (grid, 95% gate, PARAMS recording, cameras+throughput, RandomizationCfg single-source). Awaiting user: commit + tag `v0.2-week2`.
