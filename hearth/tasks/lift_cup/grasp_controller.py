@@ -44,6 +44,24 @@ class GraspCfg:
     close_s: float = 0.5  # time given to CLOSE before lifting
     timeout_s: float = 3.0  # per-state cap: advance anyway (logs as timeout)
 
+    # --- deliberate failure injection (week 4; labs want failure data) ---
+    # fraction of episodes that get an injected failure, split evenly across
+    # modes. Injected params are exposed via failure_params() and recorded in
+    # PARAMS; the success label stays honest (an injected episode that still
+    # succeeds is labeled success=true).
+    fail_frac: float = 0.0
+    fail_offset_m: tuple[float, float] = (0.02, 0.05)  # offset_grasp: lateral miss distance
+    fail_shallow_m: tuple[float, float] = (0.02, 0.04)  # shallow_descend: stop short of grasp z
+    fail_release_s: tuple[float, float] = (0.3, 1.5)  # early_release: delay after LIFT begins
+
+
+# failure modes
+FAIL_NONE = 0
+FAIL_OFFSET = 1
+FAIL_RELEASE = 2
+FAIL_SHALLOW = 3
+FAIL_NAMES = ["none", "offset_grasp", "early_release", "shallow_descend"]
+
 
 class GraspController:
     """Vectorized state machine; one instance drives all envs."""
@@ -62,17 +80,77 @@ class GraspController:
         # frozen at CLOSE→LIFT: the cup rises with the hand, so a live "cup + lift_height"
         # target climbs away from the arm forever and LIFT can never arrive
         self.lift_target = torch.zeros(num_envs, 3, device=device)
+        # failure injection (sampled per episode in reset_idx)
+        self.failure_mode = torch.zeros(num_envs, dtype=torch.long, device=device)
+        self.fail_offset = torch.zeros(num_envs, 3, device=device)  # offset_grasp: lateral
+        self.fail_shallow = torch.zeros(num_envs, device=device)  # shallow_descend: +z stop
+        self.fail_release_s = torch.full((num_envs,), torch.inf, device=device)  # early_release
+        self.lift_elapsed = torch.zeros(num_envs, device=device)
 
     def reset_idx(self, env_ids):
         self.state[env_ids] = HOME
         self.wait[env_ids] = 0.0
         self.timeouts[env_ids] = 0
+        self._sample_failures(env_ids)
+
+    def _sample_failures(self, env_ids):
+        """Draw this episode's failure injection for the given envs."""
+        cfg = self.cfg
+        if not torch.is_tensor(env_ids):
+            env_ids = torch.as_tensor(env_ids, device=self.device)
+        n = len(env_ids)
+        self.failure_mode[env_ids] = FAIL_NONE
+        self.fail_offset[env_ids] = 0.0
+        self.fail_shallow[env_ids] = 0.0
+        self.fail_release_s[env_ids] = torch.inf
+        self.lift_elapsed[env_ids] = 0.0
+        if cfg.fail_frac <= 0.0:
+            return
+        inject = torch.rand(n, device=self.device) < cfg.fail_frac
+        # split injected episodes evenly across the three modes
+        mode = torch.randint(FAIL_OFFSET, FAIL_SHALLOW + 1, (n,), device=self.device)
+        self.failure_mode[env_ids] = torch.where(inject, mode, torch.zeros_like(mode))
+
+        def _uniform(lo, hi):
+            return lo + (hi - lo) * torch.rand(n, device=self.device)
+
+        # offset_grasp: random direction in the xy plane, magnitude from cfg
+        angle = 2 * torch.pi * torch.rand(n, device=self.device)
+        mag = _uniform(*cfg.fail_offset_m)
+        offset = torch.stack([mag * torch.cos(angle), mag * torch.sin(angle), torch.zeros(n, device=self.device)], dim=-1)
+        chosen = self.failure_mode[env_ids] == FAIL_OFFSET
+        self.fail_offset[env_ids] = torch.where(chosen.unsqueeze(-1), offset, torch.zeros_like(offset))
+
+        shallow = _uniform(*cfg.fail_shallow_m)
+        chosen = self.failure_mode[env_ids] == FAIL_SHALLOW
+        self.fail_shallow[env_ids] = torch.where(chosen, shallow, torch.zeros_like(shallow))
+
+        release = _uniform(*cfg.fail_release_s)
+        chosen = self.failure_mode[env_ids] == FAIL_RELEASE
+        self.fail_release_s[env_ids] = torch.where(
+            chosen, release, torch.full_like(release, torch.inf)
+        )
+
+    def failure_params(self, env_id: int) -> dict:
+        """This env's current injection, for the episode PARAMS record."""
+        mode = int(self.failure_mode[env_id])
+        out = {"failure_mode": FAIL_NAMES[mode]}
+        if mode == FAIL_OFFSET:
+            out["failure_offset_m"] = [round(float(v), 4) for v in self.fail_offset[env_id, :2]]
+        elif mode == FAIL_SHALLOW:
+            out["failure_shallow_m"] = round(float(self.fail_shallow[env_id]), 4)
+        elif mode == FAIL_RELEASE:
+            out["failure_release_s"] = round(float(self.fail_release_s[env_id]), 4)
+        return out
 
     def compute(self, ee_pos: torch.Tensor, cup_pos: torch.Tensor) -> torch.Tensor:
         """ee_pos, cup_pos: (N, 3) in env-local frame. Returns (N, 8) IK-Abs actions."""
         cfg = self.cfg
 
         grasp_pos = cup_pos + torch.tensor([0.0, 0.0, cfg.grasp_z_offset], device=self.device)
+        # failure injection: lateral miss and/or stopping short of the grasp height
+        grasp_pos = grasp_pos + self.fail_offset
+        grasp_pos[:, 2] += self.fail_shallow
         pre_pos = grasp_pos + torch.tensor([0.0, 0.0, cfg.pre_grasp_height], device=self.device)
 
         # target position per state (HOME holds current pose)
@@ -86,8 +164,14 @@ class GraspController:
                 ),
             ),
         )
+        # early_release injection: once the lift has run for the sampled delay,
+        # open the gripper (the cup drops from height)
+        self.lift_elapsed = torch.where(
+            self.state >= LIFT, self.lift_elapsed + self.dt, self.lift_elapsed
+        )
+        released = self.lift_elapsed > self.fail_release_s
         gripper = torch.where(
-            self.state >= CLOSE,
+            (self.state >= CLOSE) & ~released,
             torch.full_like(self.wait, GRIPPER_CLOSE),
             torch.full_like(self.wait, GRIPPER_OPEN),
         )

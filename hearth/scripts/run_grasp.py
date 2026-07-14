@@ -16,6 +16,7 @@ parser.add_argument("--fixed", action="store_true", help="disable cup spawn rand
 parser.add_argument("--video", type=str, default=None, help="record MP4s of the episodes into this folder")
 parser.add_argument("--record", type=str, default=None, help="record episodes as pipeline intermediates into this folder (stage 1 of 2; see hearth/data/)")
 parser.add_argument("--record_depth", action="store_true", help="also record float16 depth into the intermediates")
+parser.add_argument("--fail_frac", type=float, default=0.0, help="fraction of episodes given an injected failure (offset/early-release/shallow, evenly split)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 if args_cli.video and args_cli.record:
@@ -97,7 +98,7 @@ def main():
     num_envs = env.unwrapped.num_envs
     step_dt = env_cfg.sim.dt * env_cfg.decimation
 
-    controller = GraspController(GraspCfg(), num_envs, step_dt, device)
+    controller = GraspController(GraspCfg(fail_frac=args_cli.fail_frac), num_envs, step_dt, device)
     tracker = SuccessTracker(SuccessCfg(), num_envs, device)
     finger_joint_ids, _ = scene["robot"].find_joints("panda_finger.*")
     arm_joint_ids, _ = scene["robot"].find_joints("panda_joint.*")
@@ -158,6 +159,9 @@ def main():
         return (scene["object"].data.root_pos_w - scene.env_origins)[:, 2]
 
     tracker.reset_idx(torch.arange(num_envs, device=device))
+    # sample the first episodes' failure injection too (reset_idx otherwise
+    # only runs at episode boundaries)
+    controller.reset_idx(torch.arange(num_envs, device=device))
 
     results: list[bool] = []
     episode_params: dict[int, dict] = {}
@@ -213,6 +217,7 @@ def main():
                 tracker.set_baseline(settled_ids, cup_z_local())
                 for i in settled_ids.tolist():
                     episode_params[i] = collect_params(env, i)
+                    episode_params[i].update(controller.failure_params(i))
 
             finger_gap = scene["robot"].data.joint_pos[:, finger_joint_ids].sum(dim=-1)
             tracker.update(cup_z_local(), controller.state >= CLOSE, finger_gap)
