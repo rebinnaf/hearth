@@ -104,11 +104,14 @@ ACT/diffusion-policy inputs); human-facing surfaces get a high-res showcase.
    `run_grasp.py --cam_res`) — done, also a scenario-as-code selling point
    for the week-5 card.
 2. **Next instance session (can fold into the 10k top-up):**
-   - benchmark 512² recording throughput (expect 3–4× pixel cost; measure,
-     don't guess — goes in the timings table);
-   - generate a **512² showcase set** (~200–500 eps, `fail_frac 0.3`) for the
-     week-5 viewer + week-6 video (~$1–2 at measured rates; intermediates
-     ~630 MB/ep → 500 eps ≈ 315 GB, fits local disk);
+   - benchmark 512² recording throughput first (expect 3–4× pixel cost;
+     measure, don't guess — goes in the timings table);
+   - generate the **512² showcase set: 100 episodes**, `fail_frac 0.3`
+     (user decision 2026-07-15: keep it small — GPU cost; a demo needs only a
+     handful of pretty episodes). One command:
+     `run_grasp.py --record <dir> --cam_res 512 --episodes 100 --fail_frac 0.3 --num_envs 8 --headless --enable_cameras`
+     then `convert_parallel.py`. Est: intermediates ~63 GB, dataset ~1 GB,
+     well under $1 of GPU at measured rates;
    - 10k top-up at 256² with **fail_frac 0.3** and the tightened early-release
      window (≤1.0 s, applied in GraspCfg) → ~20–26% failure mix.
 3. Storage note for 10k: 1.57 TB intermediates > free disk → the batched
