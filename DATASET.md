@@ -1,3 +1,20 @@
+# hearth-lift-cup — datasets
+
+Two sets, same schema (documented below for the 100-ep demo; identical for 5k):
+
+| Set | Episodes / frames | Size | Failures | Notes |
+|---|---|---|---|---|
+| `hearth-lift-cup-100ep` | 100 / 39,992 | 290 MB | 0 (natural only) | week-3 demo set |
+| `hearth-lift-cup-5k` | 5,000 / 1,999,992 | 15 GB | **35.1% labeled** (40.1% injected: offset/early-release/shallow, params per episode) | week-4 production set |
+
+5k-set caveats: 138 `early_release` episodes (2.8%) drop the cup *after* satisfying
+the 60-step success criterion — labeled `success=true` per the frozen definition,
+with `failure_mode=early_release` still recorded for filtering. Verified by
+exhaustive packet scan (zero errors, 101 chunk files) + repeated shuffled
+DataLoader passes (1,390 frames/s, batch 64, 8 workers); one non-reproducible
+torchcodec reader error was observed once under 8-worker concurrency — if you
+hit `Could not push packet to decoder`, retry or drop to 4 workers.
+
 # hearth-lift-cup — 100-episode demo dataset
 
 Photorealistic synthetic manipulation episodes: a Franka Panda arm grasps and

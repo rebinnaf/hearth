@@ -14,6 +14,39 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 ## Log
 
+### 2026-07-14 — W4 Days 3+4 ✅ (**5,000-episode dataset shipped**) 
+
+`datasets/hearth-lift-cup-5k` on NFS (15 GB): **5,000 episodes / 1,999,992 frames**, recorded at 1,100 eps/hr with `fail_frac 0.4` → injection exactly 40.1%, **35.1% labeled failures** (natural 1.0%; offset 84.6% / early-release 80.0% / shallow 93.1% fail rates — the 24-ep pilot's ~50% was small-sample noise; use fail_frac 0.3 for a 20–30% mix next time). 138 early-release eps (2.8%) released *after* the success latch → labeled success but cup drops at episode end; honest per the frozen definition, documented on the card; tighten release window to ≤1.0 s in future runs.
+
+**Verification:** merge metadata ✓ · per-episode decode probe 5,000/5,000 ✓ · exhaustive ffmpeg packet scan of all 101 chunk files: **zero errors** · 3× DataLoader passes @ 1,390 frames/s. One initial DataLoader crash ("Could not push packet to decoder", worker 2, batch 64/8 workers) **did not reproduce** and the packet scan proves the files clean — transient torchcodec reader flake, noted on the card, not a data problem. Lesson: verify FILES (ffmpeg scan) before assuming data corruption from a reader traceback.
+
+**Spend:** whole overnight session (W3 D1 wrap → 5k shipped) = 13.8 h A10 ≈ **$10.40**; NFS now 43 GB ≈ $8.6/mo. Cost of the 5k set alone ≈ $7 ≈ **$1.40/1k episodes** with interleaved waves (vs $3/1k sequential estimate).
+
+### 2026-07-14 — Pipeline phase timings (optimization baseline, per user request)
+
+All on Lambda A10 (24 GB, 30 vCPU), 2×256² RGB cams, ~400 frames/ep. "Contended" = GPU sim and CPU converters sharing the box (by design — that's the interleave).
+
+| Phase | Config | Throughput / duration | Bottleneck |
+|---|---|---|---|
+| Isaac boot (headless, warm caches) | — | ~45–60 s | extension load |
+| Recording, uncontended | 8 envs | **1,302 eps/hr** (100 eps in ~4.6 min) | GPU render |
+| Recording, contended w/ 10 converters | 8 envs | **1,100 eps/hr** (−15%) | CPU steal |
+| Recording, 4 envs (pilot, contended) | 4 envs | 604 eps/hr | fewer envs |
+| Conversion, single process, local disk | libsvtav1 | **55–60 eps/hr** | per-ep stats + arrow map + PNG staging (~2 cores) |
+| Conversion, single process, NFS out | libsvtav1 | ~40 eps/hr (10 eps ≈ 15 min) | NFS small-file IO — never again |
+| Conversion, streaming_encoding | libsvtav1 | ~40 eps/hr | single encoder thread/cam |
+| Conversion, single, GPU encode | h264_nvenc | ~52 eps/hr (+5 dB worse PSNR) | not the codec |
+| Conversion, 8 parallel shards | libsvtav1 | **301 eps/hr** (2,500 s/100 eps... 1,176 s shards + 21 s aggregate) | linear-ish in workers |
+| Conversion, 10+14 shards, 2 waves, contended | libsvtav1 | ~980–1,000 eps/hr combined | ~30 cores saturated, load 28 |
+| — wave 1 final (10 workers, part-contended) | 2,500 eps | 23,436 s = **384 eps/hr** | |
+| — wave 2 final (14 workers, mostly alone) | 2,500 eps | 16,686 s = **539 eps/hr** | |
+| Aggregation (merge shards) | 8 shards / 100 eps | 21 s | file copy |
+| Final A+B merge | 2×2,500 eps | 14 s | file copy |
+| Decode (consumer side, shuffled) | batch 32, 4 workers / batch 64, 8 workers | 529 / **1,390 frames/s** | torchcodec |
+| 5k end-to-end (record ‖ convert waves) | 8 envs + waves | **~7.5 h wall** (+1.5 h verification incl. corruption false-alarm) | conversion |
+
+Optimization candidates (ranked): (1) profile the ~60 s/ep single-converter floor — per-episode stats compute looks suspect; (2) more vCPUs (RunPod A6000 48 GB may also allow 16 envs → ~2× recording); (3) skip PNG staging by feeding encoder directly (lerobot internals, revisit upstream later); (4) convert-while-recording waves already ~halve total wall time — formalize into one orchestrator command in week-4 Day 2 polish.
+
 ### 2026-07-14 (overnight) — W3 Days 4+5 ✅ → **WEEK 3 COMPLETE** · W4 Days 1+2 ✅
 
 **Day 4 (100-ep dataset):** 100/100 success, **1,302 eps/hr recording** (= no-record baseline → zero recording tax), 15 GB intermediates, converted via 8 parallel shards in 20 min (**301 eps/hr**), 39,992 frames / 290 MB, decode **529 frames/s** shuffled, params 100 rows. On NFS (`datasets/hearth-lift-cup-100ep`) + Mac. Cost ≈ $3/1k episodes. DATASET.md finalized; WEEK3.md written; tag `v0.3-week3`.
