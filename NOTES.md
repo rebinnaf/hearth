@@ -6,6 +6,7 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 | Date | Provider | Instance | Hours | Cost | Notes |
 |------|----------|----------|-------|------|-------|
+| 2026-07-13/14 | Lambda | A10 24GB @ $0.75/hr | ~13.8 | ~$10.40 | W3 D1–5 + W4 D1–4, overnight autonomous session: lerobot env + pipeline + 100-ep + **5k datasets** shipped & verified ✅ |
 | 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~4 | ~$3 | Week 2 Days 1–5: full randomization + cameras + asset swap + grid ✅ |
 | 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | W1 Days 4+5 in one session: grasp 5/5 fixed, 20/20 randomized, video recorded ✅ |
 | 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2 | ~$1.50 | Day 3: cup task built+verified, livestream check; terminated same night ✅ |
