@@ -6,7 +6,10 @@
 
 ---
 
-## Current state (updated 2026-07-14 overnight: **WEEK 3 COMPLETE** — 100-ep dataset shipped; week-4 scale run in flight)
+## Current state (updated 2026-07-15 night: **WEEK 4 CLOSED** (`v0.4-week4`, 5k by decision — no 10k) · **WEEK 5 STARTED**)
+
+- **W5 Day 1** ✅ (2026-07-15 overnight) — **episode viewer v1 live**: `viewer/` (Next.js 15, no UI deps), `npm run dev` → localhost:3000 (or next free port). Landing = hero + scenario-as-code teaser + stat tiles + full dataset card; `/browse` = thumbnail grid + filters (outcome, failure_mode, texture, cup-scale) + modal with both cams looping + full params table w/ color swatch. Data prep: `hearth/scripts/build_viewer_data.py` (pandas+ffmpeg only, no lerobot — works on the Intel Mac; h264 clips because source AV1 won't play in Safari) → `viewer/public/data/lift-cup-100ep/` (git-ignored, 18 MB, regenerable).
+- **W5 remaining:** stats/charts page (use per-episode params for distributions), 512² showcase set once an instance goes up (slots into the viewer as a second dataset), polish + deploy for a shareable link (Vercel or similar — decide with user), scenario-as-code section is teaser-only (real API wrapper = the ~1-day week-5 task from the master plan).
 
 - **W3 Days 3–5** ✅ (2026-07-14, overnight autonomous session) — visualizer pixel-QA done (user-verified via rerun .rrd; viewer pinned to SDK version 0.26.2 in the Mac venv `~/.venvs/hearth-lerobot`); **100-ep dataset** recorded (1,302 eps/hr — zero recording tax), converted (parallel shards + `aggregate_datasets`, 301 eps/hr), loader-verified, decode 529 frames/s, on NFS (`datasets/hearth-lift-cup-100ep`) + synced to Mac. DATASET.md + WEEK3.md written. Tag `v0.3-week3`.
 - **W4 Day 1** ✅ — failure injection in `grasp_controller.py` (`--fail_frac`; offset_grasp / early_release / shallow_descend, params recorded per episode): 24-ep pilot @ 0.5 → 25% actual failures, all modes frame-QA'd (strips + .rrd for user re-check). **W4 Day 2** ✅ — `convert_parallel.py` (shard converters + official aggregation, corrupt-episode skip, params reindexed by dataset position with `source_episode_index`). Codec investigation: keep **libsvtav1** (NVENC 5 dB worse, encoding was never the bottleneck — NOTES).
