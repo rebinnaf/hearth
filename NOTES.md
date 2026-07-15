@@ -15,6 +15,20 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 ## Log
 
+### 2026-07-15 — REALISM SPRINT ✅ (kitchen HDRIs + floor + PBR + distractors; grasp gate 19/20)
+
+**Result:** frames now read as "robot at a home table" — kitchen/interior HDRI behind and lighting the scene (intensity **1000**, swept 300/1000/3000; 300 moody, 3000 washed), textured wood floor replacing the grid void, PBR tables (floor-ish sets excluded from tables: checker tiles read synthetic), 2 distractor mugs (own colors from prop USDs; occasional natural tip-overs). **Gate: 19/20 (95%) = pre-realism baseline** — the stack is visually transformative and functionally free.
+
+**Debug trail (4 findings, all now documented/coded against):**
+1. Fresh image lacked mesa/X11 userspace (libGLU) → renderer + MDL loading die, Kit **hangs as a zombie** instead of exiting (2¾ h at 0% CPU). environment.md now has ONE complete install command + an ldd gate check. Also: apt on fresh images needs `apt-get update` first.
+2. Startup-mode event terms receive `env_ids=None` (= all envs) — set_dome_hdri crashed on `.tolist()`. Convention now noted in the term.
+3. dress_floor first placed the visual floor at z=0.001 — **table-top height** — paving over the table (comment in code commemorates it). Ground is at −1.05.
+4. Distractors silently absent: props built into `repo/assets/props` while cfg gates on `/lambda/nfs/hearth/assets/props`. Asset-gated features now print a wiring summary at env build (`[hearth] realism wiring: ...`) — silent skips hide path bugs.
+
+Assets on NFS (all CC0): 40 indoor HDRIs @4k (Poly Haven — their "indoor" is studio-heavy; domestic-tags-minus-studio-gear filter yields 62 candidates, kitchens ranked first), 11 ambientCG PBR sets, 3 mug props (SM_Mug_B1/C1/D1 wrapped via build_cup_asset.py). New knobs: `HEARTH_HDRI` (pin), `HEARTH_HDRI_INTENSITY` (sweep). HDRI is a per-RUN axis (global dome prim) — batch generation rotates it (`run_batched_generation.py`).
+
+Next: user livestream verdict → batched demo-set regen across ~4 kitchens → rebuild viewer data → then the held ship-items (video/showcase/deploy/checkpoint).
+
 ### 2026-07-14 — W4 Days 3+4 ✅ (**5,000-episode dataset shipped**) 
 
 `datasets/hearth-lift-cup-5k` on NFS (15 GB): **5,000 episodes / 1,999,992 frames**, recorded at 1,100 eps/hr with `fail_frac 0.4` → injection exactly 40.1%, **35.1% labeled failures** (natural 1.0%; offset 84.6% / early-release 80.0% / shallow 93.1% fail rates — the 24-ep pilot's ~50% was small-sample noise; use fail_frac 0.3 for a 20–30% mix next time). 138 early-release eps (2.8%) released *after* the success latch → labeled success but cup drops at episode end; honest per the frozen definition, documented on the card; tighten release window to ≤1.0 s in future runs.

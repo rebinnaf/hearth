@@ -256,11 +256,57 @@ def set_dome_hdri(env, env_ids: torch.Tensor, hdri_dir: str, intensity: float = 
 
     dome = UsdLux.DomeLight(prim)
     dome.CreateTextureFileAttr().Set(Sdf.AssetPath(path))
+    intensity = float(os.environ.get("HEARTH_HDRI_INTENSITY", intensity))  # fast sweep knob
     dome.CreateIntensityAttr().Set(intensity)
     name = path.rsplit("/", 1)[-1]
-    for i in env_ids.tolist():
+    # startup-mode terms receive env_ids=None (= all envs)
+    ids = range(env.num_envs) if env_ids is None else env_ids.tolist()
+    for i in ids:
         _record(env, "hdri", i, name)
     print(f"HDRI: {name} (intensity {intensity})", flush=True)
+
+
+def dress_floor(env, env_ids, texture_path: str, size_m: float = 30.0, z: float = -1.045):
+    """Replace the synthetic grid floor with a textured visual floor (startup).
+
+    The physics ground plane keeps doing collision; we hide its grid VISUAL and
+    lay a big textured quad just above it. Purely cosmetic — cameras stop
+    seeing the void-grid and see a wooden room floor instead.
+    """
+    from pxr import Sdf, UsdGeom, UsdShade
+
+    stage = env.scene.stage
+
+    # hide the grid visual on whatever the ground-plane prim is called
+    for gp in ("/World/GroundPlane", "/World/defaultGroundPlane", "/World/ground"):
+        prim = stage.GetPrimAtPath(gp)
+        if prim.IsValid():
+            UsdGeom.Imageable(prim).MakeInvisible()
+            break
+
+    # z default -1.045: the lift task's physics ground plane sits at -1.05 —
+    # the visual floor lies just above it, a meter BELOW the table top (z≈0).
+    # (First attempt used z=0.001 and paved over the table. Memorable.)
+    floor = UsdGeom.Mesh.Define(stage, "/World/HearthFloor")
+    half = size_m / 2
+    floor.CreatePointsAttr([(-half, -half, z), (half, -half, z), (half, half, z), (-half, half, z)])
+    floor.CreateFaceVertexCountsAttr([4])
+    floor.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    floor.CreateExtentAttr([(-half, -half, z - 0.001), (half, half, z + 0.001)])
+
+    mtl_path = "/World/Looks/HearthFloorMat"
+    material = UsdShade.Material.Define(stage, mtl_path)
+    shader = UsdShade.Shader.Define(stage, mtl_path + "/Shader")
+    shader.CreateImplementationSourceAttr(UsdShade.Tokens.sourceAsset)
+    shader.SetSourceAsset("OmniPBR.mdl", "mdl")
+    shader.SetSourceAssetSubIdentifier("OmniPBR", "mdl")
+    shader.CreateInput("diffuse_texture", Sdf.ValueTypeNames.Asset).Set(texture_path)
+    shader.CreateInput("project_uvw", Sdf.ValueTypeNames.Bool).Set(True)
+    shader.CreateInput("world_or_object", Sdf.ValueTypeNames.Bool).Set(True)
+    shader.CreateInput("texture_scale", Sdf.ValueTypeNames.Float2).Set((0.5, 0.5))
+    material.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
+    UsdShade.MaterialBindingAPI.Apply(floor.GetPrim()).Bind(material)
+    print(f"FLOOR: {texture_path.rsplit('/', 1)[-1]}", flush=True)
 
 
 def randomize_distractors(

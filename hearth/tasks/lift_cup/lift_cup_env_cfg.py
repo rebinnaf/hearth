@@ -228,9 +228,11 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
         )
         # table texture: PBR sets preferred (Color+NormalGL+Roughness discovered by
         # the term), week-2 flat JPGs as fallback; wired only where assets exist
-        _textures = sorted(glob.glob(f"{RAND.pbr_dir}/*/*_Color.jpg")) or sorted(
-            glob.glob(f"{RAND.texture_dir}/*.jpg")
-        )
+        _textures = [
+            t
+            for t in sorted(glob.glob(f"{RAND.pbr_dir}/*/*_Color.jpg"))
+            if not any(x in t for x in RAND.table_material_exclude)
+        ] or sorted(glob.glob(f"{RAND.texture_dir}/*.jpg"))
         if _textures:
             self.events.table_texture = EventTerm(
                 func=hearth_events.randomize_table_texture,
@@ -244,6 +246,14 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
                 func=hearth_events.set_dome_hdri,
                 mode="startup",
                 params={"hdri_dir": RAND.hdri_dir, "intensity": RAND.hdri_intensity},
+            )
+        # textured visual floor instead of the synthetic grid (startup, cosmetic)
+        _floor_tex = sorted(glob.glob(f"{RAND.pbr_dir}/WoodFloor*/*_Color.jpg"))
+        if _floor_tex:
+            self.events.dress_floor = EventTerm(
+                func=hearth_events.dress_floor,
+                mode="startup",
+                params={"texture_path": _floor_tex[0]},
             )
 
         # --- realism sprint: distractor props (per-env asset via random_choice,
@@ -324,6 +334,15 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
                     "rot_jitter_deg": RAND.cam_rot_jitter_deg,
                 },
             )
+
+        # asset-gated features skip SILENTLY when dirs are empty — say what got wired
+        print(
+            f"[hearth] realism wiring: textures={len(_textures)} "
+            f"hdri={'ON' if hasattr(self.events, 'dome_hdri') else 'off'} "
+            f"floor={'ON' if hasattr(self.events, 'dress_floor') else 'off'} "
+            f"distractors={len(_distractors) if _props else 0}",
+            flush=True,
+        )
 
         # end-effector frame (for observations + the Day-4 state machine)
         marker_cfg = FRAME_MARKER_CFG.copy()

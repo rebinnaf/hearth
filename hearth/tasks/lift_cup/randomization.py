@@ -46,9 +46,12 @@ class RandomizationCfg:
     # --- realism sprint (2026-07-15; wired when asset dirs are populated) ---
     # kitchen HDRI dome: per-RUN axis (global prim!) — batches vary it
     hdri_dir: str = "/lambda/nfs/hearth/assets/hdris"
-    hdri_intensity: float = 1.0  # HDRI carries the light; tune on livestream
+    hdri_intensity: float = 1000.0  # Isaac dome units (~1500 was the old flat dome); sweep via HEARTH_HDRI_INTENSITY
     # PBR material sets (fetch_pbr_materials.py); falls back to texture_dir JPGs
     pbr_dir: str = "/lambda/nfs/hearth/assets/pbr"
+    # floor-ish sets that read wrong on a TABLE (checker tiles echo the old
+    # synthetic grid; wood-floor planks are for dress_floor)
+    table_material_exclude: tuple[str, ...] = ("Tiles074", "Tiles101", "WoodFloor043")
     # distractor props on the table (physics-ready USDs built like the cup)
     distractor_dir: str = "/lambda/nfs/hearth/assets/props"
     # disjoint y-bands keep props out of the cup spawn region (cup_y = ±0.25)
