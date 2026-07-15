@@ -19,7 +19,7 @@ type Manifest = {
   episodes: Episode[];
 };
 
-const DATA = "/data/lift-cup-100ep";
+const DATA = "/data/lift-cup-demo-v2";
 
 function rgb(c: unknown): string | null {
   if (!Array.isArray(c) || c.length !== 3) return null;

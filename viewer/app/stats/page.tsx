@@ -11,7 +11,7 @@ type Episode = {
   params: Record<string, unknown>;
 };
 
-const DATA = "/data/lift-cup-100ep";
+const DATA = "/data/lift-cup-demo-v2";
 
 export default function Stats() {
   const [eps, setEps] = useState<Episode[] | null>(null);
