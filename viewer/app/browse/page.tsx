@@ -19,7 +19,14 @@ type Manifest = {
   episodes: Episode[];
 };
 
-const DATA = "/data/lift-cup-demo-v2";
+// ?ds=<name> opens any dataset under public/data/ (our sets or external
+// LeRobot datasets prepped with build_viewer_data.py)
+const DEFAULT_DS = "lift-cup-demo-v2";
+const DATA = `/data/${
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("ds") ?? DEFAULT_DS
+    : DEFAULT_DS
+}`;
 
 function rgb(c: unknown): string | null {
   if (!Array.isArray(c) || c.length !== 3) return null;
@@ -180,11 +187,12 @@ export default function Browse() {
               />
               <div className="meta">
                 <span className="id">#{ep.episode_index}</span>
-                {ep.success ? (
-                  <span className="badge ok">success</span>
-                ) : (
-                  <span className="badge fail">{ep.failure_mode ?? "failure"}</span>
-                )}
+                {typeof ep.success === "boolean" &&
+                  (ep.success ? (
+                    <span className="badge ok">success</span>
+                  ) : (
+                    <span className="badge fail">{ep.failure_mode ?? "failure"}</span>
+                  ))}
               </div>
             </div>
           ))}

@@ -52,7 +52,9 @@ def main():
         [pd.read_parquet(f) for f in sorted((ds / "meta" / "episodes").rglob("*.parquet"))],
         ignore_index=True,
     )
-    params = pd.read_parquet(ds / "params.parquet")
+    # params sidecar is a hearth extra — external LeRobot datasets don't have one
+    params_file = ds / "params.parquet"
+    params = pd.read_parquet(params_file) if params_file.exists() else pd.DataFrame(columns=["episode_index"])
     info = json.loads((ds / "meta" / "info.json").read_text())
     cams = [k.removeprefix("observation.images.") for k in info["features"] if k.startswith("observation.images.")]
 
