@@ -107,6 +107,20 @@ sudo apt-get install -y libglu1-mesa libegl1 libxt6 libxi6 libxrandr2 \
 # must show no "not found" lines.
 ```
 
+## 2026-07-15 image variant — two more quirks
+
+- **This image kills user processes on ssh logout** (tmux server included — a
+  detached stream died exactly 1 s after my ssh check exited, looking like a
+  46-s "clean shutdown"). Fix, part of restore now:
+  `sudo loginctl enable-linger ubuntu`.
+- **Livestream black screen, NEW signature** (differs from the documented
+  NVENC-libs case): port 49100 listens, client connects (its resize message
+  appears in the log), encode libs installed, but no UDP media socket ever
+  opens and the client shows black. UNRESOLVED — worked around by rendering
+  MP4s instead (`run_grasp.py --video`). Next debugging ideas: check
+  `omni.services.livestream.nvcf` vs older streamer extension, client version,
+  `/app/livestream/allowDynamicResize` setting.
+
 ## GUI livestream (WebRTC) — working recipe
 
 - Firewall (Lambda console, account-wide): TCP 49100 + UDP 47998, source = home IP/32.
