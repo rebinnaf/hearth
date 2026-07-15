@@ -78,6 +78,17 @@ sudo apt-get install -y cmake build-essential
   `sudo apt-get install -y libnvidia-encode-580-server libnvidia-decode-580-server libnvidia-fbc1-580-server`
 - One-liner for fresh instances (covers both):
   `sudo apt-get install -y libnvidia-gl-580-server libnvidia-encode-580-server libnvidia-decode-580-server libnvidia-fbc1-580-server`
+- **2026-07-15: the NVIDIA one-liner is NOT sufficient alone** — image variants also
+  ship without the mesa/X11 userspace (libGLU!), which kills the RTX renderer AND
+  MDL material loading (neuraylib). THE complete fresh-instance install is:
+  ```bash
+  sudo apt-get install -y \
+    libnvidia-gl-580-server libnvidia-encode-580-server libnvidia-decode-580-server libnvidia-fbc1-580-server \
+    libglu1-mesa libegl1 libxt6 libxi6 libxrandr2 libxinerama1 libxcursor1 \
+    libsm6 libice6 libatomic1 libgomp1 libfreetype6 libfontconfig1 vulkan-tools
+  # verify BEFORE launching anything (else: silent zombie processes, exit 137):
+  # ldd .../isaacsim/extscache/omni.iray.libs-*/bin/iray/libneuray.so | grep "not found"  → empty
+  ```
 - Cache restore mapping (names under `/lambda/nfs/hearth/instance-state/`):
   `cache-ov → ~/.cache/ov`, `cache-nvidia → ~/.cache/nvidia`, `dot-nv → ~/.nv`.
 
