@@ -6,7 +6,10 @@
 
 ---
 
-## Current state (updated 2026-07-15: **W5 viewer demo-approved · W6 WRITEUP DRAFTED · improvements roadmap created**)
+## Current state (updated 2026-07-15 evening: **REALISM SPRINT SHIPPED** — kitchen demo set live in viewer)
+
+- **Realism sprint** ✅ (2026-07-15, second instance session, ~4.5 h ≈ $3.40, instance API-terminated) — kitchen HDRI domes (7 curated, per-run axis), textured floor, PBR tables, grounded arm (pedestal + full-height table block), 3 distractor mugs. Gate 20/20 (100%). Debug trail in NOTES (libGLU zombie, env_ids=None, floor height, props path, 100x MultiUsd-scale mugs — scale/color randomization on props parked). **`datasets/hearth-lift-cup-demo-v2`**: 100 eps / 4 kitchens / 39% labeled failures, on NFS + Mac; viewer repointed — failure filters live. Old gray-void sets remain for the pipeline-progress story.
+- **Next:** user QA of the kitchen viewer -> then the held ship-items: 512² showcase + video (next instance session), deploy, WEEK5/6 wrap + tags, checkpoint meeting.
 
 - **W6 (partial)** ✅ — `WRITEUP.md` drafted (the 2–3-page checkpoint document: problem, results, $1.40/1k economics, competitive positioning vs ABC/Bifrost/RoboCasa365, 5-step roadmap incl. prompt-to-data + correction loop). Remaining W6: 60-s video (instance session), optional BC-policy stretch (GPU day), then the PhD-friend checkpoint with its three asks.
 - **User decisions (2026-07-15):** viewer v1 = good enough for demo (no more UI work now) · scenario-as-code API deferred · **prompt-to-data** recorded as the phase-2 headline (week5 doc + writeup + roadmap) · no 10k for now.
