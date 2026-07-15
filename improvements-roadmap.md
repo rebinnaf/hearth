@@ -35,7 +35,25 @@ Ordered by horizon; each item names its cost and what it unblocks.
 | C4 | Pouring (fluids) → cloth/deformables | the moat categories; PhD-friend's wheelhouse; forcing function for the commitment conversation |
 | C5 | On-policy correction loop (phase 2, MOPD-inspired) | recurring-revenue product; recruitment pitch |
 
+## D. Realism track (added 2026-07-15, user priority)
+
+The current scene's biggest visual tell is the background (table in a gray
+void over a grid floor), not the objects. Ladder, cheapest-first — rungs 1–2a
+are one "realism sprint" right after the checkpoint:
+
+| # | Item | Source / tool | Notes |
+|---|------|--------------|-------|
+| D1 | **Kitchen HDRI domes** — 360° HDRI as background + light source, randomized per episode (recorded in PARAMS like every axis) | **Poly Haven** (CC0 — commercially clean even for *sold* datasets; free API, pull ~30–40 indoor/kitchen @ 4k to NFS) + ambientCG | biggest visual jump per dollar; dim synthetic dome, keep randomized key light. **LDR generated panoramas (Skybox AI etc.) are backdrop-only — weak as light; licensing per service** |
+| D2a | **Table clutter/distractors** — plates, bowls, utensils, randomized presence/pose | YCB, Objaverse | also makes the task honestly harder; big DR win |
+| D2b | **Full PBR table materials** (normal/roughness, not just diffuse JPGs) | ambientCG (already our texture source) | cheap upgrade to existing term |
+| D2c | Camera imaging effects: sensor noise, motion blur, exposure jitter | Isaac render settings | cheap; helps sim-to-real |
+| D3 | **Hero 3D kitchen scene** (real geometry: occlusion, depth, counters the arm can hit) | NVIDIA Isaac environment assets; archviz USD packs | for the next demo cycle; tabletop rig placed inside |
+| D4 | **Procedural interiors at scale** | **Infinigen Indoors** (open source), ProcTHOR-style | scene-level randomization; the natural backend for prompt-to-data (C1) scene knobs. Home-design apps (Planner 5D etc.) evaluated and rejected: proprietary exports, no physics/semantics, murky training-data licensing — their strength (renders) we already have; their content role is what D4 tools do natively |
+| D5 | Diffusion "real-ification" of rendered frames | research watch | temporal flicker + any pixel shift breaks our verified obs/action alignment — watch, don't bet |
+
 ## Suggested order
 
-A1 → A2+A3 (one instance session) → A5 → **checkpoint meeting** → B1/B2 (next
-gen runs) → A4 → C2 → C1. B4 slips in before any B3-scale spend.
+A1 → A2+A3 (one instance session) → A5 → **checkpoint meeting** →
+**realism sprint (D1+D2a/b/c, one instance session)** → B1/B2 (next gen runs)
+→ A4 → C2 → C1. B4 slips in before any B3-scale spend; D3 with the next demo
+cycle; D4 when scene variety becomes the pitch.
