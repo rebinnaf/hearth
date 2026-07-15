@@ -53,7 +53,16 @@ are one "realism sprint" right after the checkpoint:
 
 ## Suggested order
 
-A1 → A2+A3 (one instance session) → A5 → **checkpoint meeting** →
-**realism sprint (D1+D2a/b/c, one instance session)** → B1/B2 (next gen runs)
-→ A4 → C2 → C1. B4 slips in before any B3-scale spend; D3 with the next demo
-cycle; D4 when scene variety becomes the pitch.
+**Reordered 2026-07-15 (user decision): deploy + further datasets ON HOLD
+until the data looks realistic.** New order:
+
+1. **Realism sprint** (D1 HDRI domes + D2a clutter + D2b PBR materials + D2c
+   camera effects; fold in B1 startup-axis fix while touching generation) —
+   1–2 instance sessions.
+2. Regenerate the demo + production sets in the realistic scene (this
+   supersedes the current 100-ep/5k sets as the *shown* data; keep the old
+   ones for the pipeline-progress story).
+3. Then the held items: A2+A3 (video + 512² showcase + failure subset for the
+   viewer) → A1 deploy → A5 reports/tags → **checkpoint meeting**.
+4. Post-checkpoint: B2 rim grasp → A4 API → C2 BC proof → C1 prompt-to-data.
+   B4 (RunPod) before any bulk regeneration; D3/D4 per demo cycles.
