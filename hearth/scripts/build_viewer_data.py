@@ -95,7 +95,25 @@ def main():
         "episodes": episodes,
     }
     (out / "episodes.json").write_text(json.dumps(manifest))
-    print(f"VIEWER_DATA_OK: {n} episodes -> {out}", flush=True)
+
+    # keep the landing page's dataset index in sync (public/data/index.json)
+    index_file = out.parent / "index.json"
+    index = json.loads(index_file.read_text()) if index_file.exists() else {"datasets": []}
+    labeled = [e for e in episodes if "success" in e]
+    entry = {
+        "id": out.name,
+        "source_dir": ds.name,
+        "episodes": len(episodes),
+        "frames": manifest["total_frames"],
+        "fps": info["fps"],
+        "cams": cams,
+        "labeled": bool(labeled),
+        "failures": sum(1 for e in labeled if not e["success"]),
+        "has_params": (ds / "params.parquet").exists(),
+    }
+    index["datasets"] = [d for d in index["datasets"] if d["id"] != entry["id"]] + [entry]
+    index_file.write_text(json.dumps(index, indent=1))
+    print(f"VIEWER_DATA_OK: {n} episodes -> {out} (index updated)", flush=True)
 
 
 if __name__ == "__main__":

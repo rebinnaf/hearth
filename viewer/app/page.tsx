@@ -1,3 +1,5 @@
+import DatasetList from "./dataset-list";
+
 export default function Home() {
   return (
     <main>
@@ -49,6 +51,8 @@ export default function Home() {
           <div className="k">frames/s decode</div>
         </div>
       </div>
+
+      <DatasetList />
 
       <section className="card" id="dataset-card">
         <h2>Dataset card — hearth-lift-cup</h2>
