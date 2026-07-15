@@ -7,6 +7,7 @@ matching the lift_cube_sm.py state machine we model the Day-4 controller on.
 """
 
 import glob
+import math
 import os
 
 import torch
@@ -194,14 +195,27 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
         # material changes can't stick), so use a plain slab we fully control.
         # kinematic RigidObject rather than AssetBase: the texture randomization term
         # requires an asset with a .cfg, and kinematic = still immovable
+        # full-height block (kitchen-island look): with the realism floor a meter
+        # below, a thin slab + the robot base visibly FLOAT (user QA 2026-07-15).
+        # Top stays at z=0 (same tabletop the grasp was tuned on).
         self.scene.table = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Table",
-            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.5, 0.0, -0.05]),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=[0.5, 0.0, -0.5225]),
             spawn=sim_utils.CuboidCfg(
-                size=(0.8, 1.6, 0.1),
+                size=(0.8, 1.6, 1.045),
                 rigid_props=RigidBodyPropertiesCfg(kinematic_enabled=True),
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.4, 0.25)),
+            ),
+        )
+        # cabinet pedestal under the robot base (visual grounding; static)
+        self.scene.pedestal = AssetBaseCfg(
+            prim_path="{ENV_REGEX_NS}/Pedestal",
+            init_state=AssetBaseCfg.InitialStateCfg(pos=[0.0, 0.0, -0.5225]),
+            spawn=sim_utils.CuboidCfg(
+                size=(0.42, 0.42, 1.045),
+                collision_props=sim_utils.CollisionPropertiesCfg(),
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.35, 0.35, 0.38)),
             ),
         )
         # per-env key light (the dome light is one global prim; see events.py)
@@ -270,7 +284,9 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
                     RigidObjectCfg(
                         prim_path="{ENV_REGEX_NS}/" + f"Distractor{k}",
                         init_state=RigidObjectCfg.InitialStateCfg(
-                            pos=(0.5, (band[0] + band[1]) / 2, 0.05)
+                            # z=0.12: a 1.15-scale mug centered lower intersects the
+                            # tabletop at spawn -> PhysX depenetration launch
+                            pos=(0.5, (band[0] + band[1]) / 2, 0.12)
                         ),
                         spawn=sim_utils.MultiUsdFileCfg(
                             usd_path=_props,
@@ -282,15 +298,53 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
                         ),
                     ),
                 )
-            self.events.distractor_poses = EventTerm(
-                func=hearth_events.randomize_distractors,
-                mode="reset",
-                params={
-                    "asset_names": _distractors,
-                    "y_bands": list(RAND.distractor_y_bands),
-                    "x_range": RAND.distractor_x,
-                },
-            )
+            # library reset term per distractor (own custom pose-writer teleported
+            # mugs onto cameras with MultiUsd assets — view-indexing subtlety;
+            # NOTES 2026-07-15). pose_range is RELATIVE to each asset's init_state.
+            for k, name in enumerate(_distractors):
+                band = RAND.distractor_y_bands[k]
+                half_band = (band[1] - band[0]) / 2
+                setattr(
+                    self.events,
+                    f"{name}_pose",
+                    EventTerm(
+                        func=mdp.reset_root_state_uniform,
+                        mode="reset",
+                        params={
+                            "pose_range": {
+                                "x": RAND.distractor_x,
+                                "y": (-half_band, half_band),
+                                "z": (0.0, 0.0),
+                                "yaw": (-math.pi, math.pi),
+                            },
+                            "velocity_range": {},
+                            "asset_cfg": SceneEntityCfg(name),
+                        },
+                    ),
+                )
+            # NO scale randomization on MultiUsd distractors: randomize_rigid_body_scale
+            # SETS absolute scale on a prim carrying the asset's internal unit
+            # correction -> 100x mugs filling the cameras (NOTES 2026-07-15).
+            # Size variety comes from the three prop variants themselves.
+            # Prop COLOR binding also produced camera-filling artifacts on MultiUsd
+            # assets — parked (HEARTH_PROP_COLOR=1 re-enables for future debugging).
+            for k, name in enumerate(_distractors):
+                if os.environ.get("HEARTH_PROP_COLOR"):  # experimental, see above
+                    setattr(
+                        self.events,
+                        f"{name}_color",
+                        EventTerm(
+                            func=hearth_events.randomize_cup_color,
+                            mode="reset",
+                            params={
+                                "r": RAND.cup_color_r,
+                                "g": RAND.cup_color_g,
+                                "b": RAND.cup_color_b,
+                                "prim_name": f"Distractor{k}",
+                                "record_key": f"{name}_color_rgb",
+                            },
+                        ),
+                    )
 
         # --- cameras (week-2 day 3) ---
         # HEARTH_CAMERAS=0/1/2 (default 2) — mainly for throughput comparison runs

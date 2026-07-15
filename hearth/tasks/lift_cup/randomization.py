@@ -57,3 +57,6 @@ class RandomizationCfg:
     # disjoint y-bands keep props out of the cup spawn region (cup_y = ±0.25)
     distractor_y_bands: tuple[tuple[float, float], ...] = ((0.30, 0.55), (-0.55, -0.30))
     distractor_x: tuple[float, float] = (-0.20, 0.20)
+    # per-env size + per-episode color (user QA: fixed-size same-color props
+    # read as "not much randomization")
+    distractor_scale: tuple[float, float] = (0.65, 1.15)

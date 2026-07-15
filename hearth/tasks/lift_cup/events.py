@@ -125,21 +125,33 @@ def randomize_camera_pose(
             })
 
 
-def randomize_cup_color(env, env_ids: torch.Tensor, r: tuple, g: tuple, b: tuple):
-    """Give the mug an explicitly sampled (recorded) solid color.
+def randomize_cup_color(
+    env,
+    env_ids: torch.Tensor,
+    r: tuple,
+    g: tuple,
+    b: tuple,
+    prim_name: str = "Object",
+    record_key: str = "cup_color_rgb",
+):
+    """Give a prim's subtree an explicitly sampled (recorded) solid color.
 
     Replaces mdp.randomize_visual_color (samples inside Replicator, never reports
     the value). We bind our own UsdPreviewSurface material per env and set its
     diffuseColor — the rendered color IS the recorded color. (Tinting the YCB
     albedo instead multiplies a strongly red texture: every result stays red and
     the recorded value lies about the pixels.)
+
+    Generalized 2026-07-15: `prim_name`/`record_key` let the same term color the
+    distractor props (each gets its own per-env material).
     """
     from pxr import Gf, Sdf, UsdShade
 
     stage = env.scene.stage
 
-    if not hasattr(env, "hearth_cup_materials"):
-        env.hearth_cup_materials = {}
+    if not hasattr(env, "hearth_color_materials"):
+        env.hearth_color_materials = {}
+    cache = env.hearth_color_materials.setdefault(prim_name, {})
 
     for i in env_ids.tolist():
         color = (
@@ -147,23 +159,23 @@ def randomize_cup_color(env, env_ids: torch.Tensor, r: tuple, g: tuple, b: tuple
             float(torch.empty(1).uniform_(*g)),
             float(torch.empty(1).uniform_(*b)),
         )
-        if i not in env.hearth_cup_materials:
-            mtl_path = f"/World/Looks/HearthCupColor_env{i}"
+        if i not in cache:
+            mtl_path = f"/World/Looks/HearthColor_{prim_name}_env{i}"
             material = UsdShade.Material.Define(stage, mtl_path)
             shader = UsdShade.Shader.Define(stage, mtl_path + "/Shader")
             shader.CreateIdAttr("UsdPreviewSurface")
             shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
             shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.35)
             material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
-            cup_prim = stage.GetPrimAtPath(f"/World/envs/env_{i}/Object")
-            if not cup_prim.IsValid():
+            prim = stage.GetPrimAtPath(f"/World/envs/env_{i}/{prim_name}")
+            if not prim.IsValid():
                 continue
-            UsdShade.MaterialBindingAPI.Apply(cup_prim).Bind(
+            UsdShade.MaterialBindingAPI.Apply(prim).Bind(
                 material, bindingStrength=UsdShade.Tokens.strongerThanDescendants
             )
-            env.hearth_cup_materials[i] = shader
-        env.hearth_cup_materials[i].GetInput("diffuseColor").Set(Gf.Vec3f(*color))
-        _record(env, "cup_color_rgb", i, [round(c, 3) for c in color])
+            cache[i] = shader
+        cache[i].GetInput("diffuseColor").Set(Gf.Vec3f(*color))
+        _record(env, record_key, i, [round(c, 3) for c in color])
 
 
 def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]):
@@ -237,6 +249,7 @@ def set_dome_hdri(env, env_ids: torch.Tensor, hdri_dir: str, intensity: float = 
 
     from pxr import Sdf, UsdLux
 
+    hdri_dir = os.environ.get("HEARTH_HDRI_DIR", hdri_dir)  # curated-subset runs
     files = sorted(_glob.glob(f"{hdri_dir}/*.hdr")) + sorted(_glob.glob(f"{hdri_dir}/*.exr"))
     if not files:
         return
@@ -315,8 +328,11 @@ def randomize_distractors(
     asset_names: list[str],
     y_bands: list[tuple[float, float]],
     x_range: tuple[float, float],
-    base_pos: tuple[float, float, float] = (0.5, 0.0, 0.05),
+    base_pos: tuple[float, float, float] = (0.5, 0.0, 0.10),
 ):
+    # z=0.10: a 1.15-scale mug (~11 cm) centered lower INTERSECTS the tabletop —
+    # PhysX depenetration launches it across the scene (2026-07-15 QA: cameras
+    # full of flying ceramic). Bigger drop = tip-overs, which are fine clutter.
     """Re-place each env's distractor props on the table (recorded).
 
     Each distractor gets its own y-band (disjoint from the cup's spawn region)
