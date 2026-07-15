@@ -42,3 +42,15 @@ class RandomizationCfg:
     # --- cameras (day 3, not wired yet) ---
     cam_pos_jitter_m: float = 0.03
     cam_rot_jitter_deg: float = 3.0
+
+    # --- realism sprint (2026-07-15; wired when asset dirs are populated) ---
+    # kitchen HDRI dome: per-RUN axis (global prim!) — batches vary it
+    hdri_dir: str = "/lambda/nfs/hearth/assets/hdris"
+    hdri_intensity: float = 1.0  # HDRI carries the light; tune on livestream
+    # PBR material sets (fetch_pbr_materials.py); falls back to texture_dir JPGs
+    pbr_dir: str = "/lambda/nfs/hearth/assets/pbr"
+    # distractor props on the table (physics-ready USDs built like the cup)
+    distractor_dir: str = "/lambda/nfs/hearth/assets/props"
+    # disjoint y-bands keep props out of the cup spawn region (cup_y = ±0.25)
+    distractor_y_bands: tuple[tuple[float, float], ...] = ((0.30, 0.55), (-0.55, -0.30))
+    distractor_x: tuple[float, float] = (-0.20, 0.20)

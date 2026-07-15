@@ -226,13 +226,60 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
                 "pos_jitter_m": RAND.light_pos_jitter_m,
             },
         )
-        # table texture: only wired where textures exist (populated on the instance)
-        _textures = sorted(glob.glob(f"{RAND.texture_dir}/*.jpg"))
+        # table texture: PBR sets preferred (Color+NormalGL+Roughness discovered by
+        # the term), week-2 flat JPGs as fallback; wired only where assets exist
+        _textures = sorted(glob.glob(f"{RAND.pbr_dir}/*/*_Color.jpg")) or sorted(
+            glob.glob(f"{RAND.texture_dir}/*.jpg")
+        )
         if _textures:
             self.events.table_texture = EventTerm(
                 func=hearth_events.randomize_table_texture,
                 mode="reset",
                 params={"texture_paths": _textures},
+            )
+
+        # --- realism sprint: kitchen HDRI dome (per RUN — global prim) ---
+        if glob.glob(f"{RAND.hdri_dir}/*.hdr") or glob.glob(f"{RAND.hdri_dir}/*.exr"):
+            self.events.dome_hdri = EventTerm(
+                func=hearth_events.set_dome_hdri,
+                mode="startup",
+                params={"hdri_dir": RAND.hdri_dir, "intensity": RAND.hdri_intensity},
+            )
+
+        # --- realism sprint: distractor props (per-env asset via random_choice,
+        # per-episode pose via our recorded term) ---
+        _props = sorted(glob.glob(f"{RAND.distractor_dir}/*.usd"))
+        _distractors = []
+        if _props:
+            for k, band in enumerate(RAND.distractor_y_bands):
+                name = f"distractor_{k}"
+                _distractors.append(name)
+                setattr(
+                    self.scene,
+                    name,
+                    RigidObjectCfg(
+                        prim_path="{ENV_REGEX_NS}/" + f"Distractor{k}",
+                        init_state=RigidObjectCfg.InitialStateCfg(
+                            pos=(0.5, (band[0] + band[1]) / 2, 0.05)
+                        ),
+                        spawn=sim_utils.MultiUsdFileCfg(
+                            usd_path=_props,
+                            random_choice=True,
+                            rigid_props=RigidBodyPropertiesCfg(
+                                solver_position_iteration_count=16,
+                                solver_velocity_iteration_count=1,
+                            ),
+                        ),
+                    ),
+                )
+            self.events.distractor_poses = EventTerm(
+                func=hearth_events.randomize_distractors,
+                mode="reset",
+                params={
+                    "asset_names": _distractors,
+                    "y_bands": list(RAND.distractor_y_bands),
+                    "x_range": RAND.distractor_x,
+                },
             )
 
         # --- cameras (week-2 day 3) ---

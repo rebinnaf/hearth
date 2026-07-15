@@ -172,6 +172,10 @@ def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]
     Replaces mdp.randomize_visual_texture_material for the same reason as the cup
     color. One OmniPBR material per texture is created lazily on first call
     (world-space projected UVs, so the plain cuboid needs no UV coordinates).
+
+    PBR upgrade (realism sprint): if a `<name>_NormalGL.jpg` / `<name>_Roughness.jpg`
+    sits next to a `<name>_Color.jpg` entry (ambientCG naming, fetch_pbr_materials.py),
+    the normal and roughness maps are wired into the same OmniPBR shader.
     """
     from pxr import Sdf, UsdShade
 
@@ -189,6 +193,18 @@ def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]
             shader.CreateInput("diffuse_texture", Sdf.ValueTypeNames.Asset).Set(tex)
             shader.CreateInput("project_uvw", Sdf.ValueTypeNames.Bool).Set(True)
             shader.CreateInput("world_or_object", Sdf.ValueTypeNames.Bool).Set(True)
+            if "_Color." in tex:
+                normal = tex.replace("_Color.", "_NormalGL.")
+                rough = tex.replace("_Color.", "_Roughness.")
+                import os
+
+                if os.path.exists(normal):
+                    shader.CreateInput("normalmap_texture", Sdf.ValueTypeNames.Asset).Set(normal)
+                if os.path.exists(rough):
+                    shader.CreateInput("reflectionroughness_texture", Sdf.ValueTypeNames.Asset).Set(rough)
+                    shader.CreateInput(
+                        "reflection_roughness_texture_influence", Sdf.ValueTypeNames.Float
+                    ).Set(1.0)
             material.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
             materials.append(material)
         env.hearth_table_materials = materials
@@ -203,3 +219,84 @@ def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]
             materials[idx], bindingStrength=UsdShade.Tokens.strongerThanDescendants
         )
         _record(env, "table_texture", i, texture_paths[idx].rsplit("/", 1)[-1])
+
+
+def set_dome_hdri(env, env_ids: torch.Tensor, hdri_dir: str, intensity: float = 1.0):
+    """Give the global dome light a kitchen/interior HDRI (background + light).
+
+    Mode must be "startup": the dome is ONE global prim, so this is a per-RUN
+    axis, not per-episode — swapping it at an env's reset would change the
+    background mid-episode for every other env still recording. Per-run variety
+    comes from batch-restart generation (run_batched_generation.py), which also
+    fixes the startup-axis quantization (NOTES 2026-07-15).
+
+    Selection: $HEARTH_HDRI (filename) if set, else seeded-random from the dir.
+    """
+    import glob as _glob
+    import os
+
+    from pxr import Sdf, UsdLux
+
+    files = sorted(_glob.glob(f"{hdri_dir}/*.hdr")) + sorted(_glob.glob(f"{hdri_dir}/*.exr"))
+    if not files:
+        return
+    chosen = os.environ.get("HEARTH_HDRI", "")
+    match = [f for f in files if f.endswith(chosen)] if chosen else []
+    path = match[0] if match else files[int(torch.randint(len(files), (1,)))]
+
+    stage = env.scene.stage
+    # the lift task's dome light lives at the scene-level light prim
+    for prim_path in ("/World/light", "/World/Light", "/World/defaultDomeLight"):
+        prim = stage.GetPrimAtPath(prim_path)
+        if prim.IsValid():
+            break
+    if not prim.IsValid():
+        print(f"WARNING set_dome_hdri: no dome light prim found — skipped ({path})", flush=True)
+        return
+
+    dome = UsdLux.DomeLight(prim)
+    dome.CreateTextureFileAttr().Set(Sdf.AssetPath(path))
+    dome.CreateIntensityAttr().Set(intensity)
+    name = path.rsplit("/", 1)[-1]
+    for i in env_ids.tolist():
+        _record(env, "hdri", i, name)
+    print(f"HDRI: {name} (intensity {intensity})", flush=True)
+
+
+def randomize_distractors(
+    env,
+    env_ids: torch.Tensor,
+    asset_names: list[str],
+    y_bands: list[tuple[float, float]],
+    x_range: tuple[float, float],
+    base_pos: tuple[float, float, float] = (0.5, 0.0, 0.05),
+):
+    """Re-place each env's distractor props on the table (recorded).
+
+    Each distractor gets its own y-band (disjoint from the cup's spawn region)
+    so props never spawn inside the cup or each other.
+    """
+    from isaaclab.utils.math import quat_from_angle_axis
+
+    for name, (y_lo, y_hi) in zip(asset_names, y_bands):
+        if name not in env.scene.rigid_objects:
+            continue
+        obj = env.scene[name]
+        n = len(env_ids)
+        x = torch.empty(n, device=env.device).uniform_(*x_range) + base_pos[0]
+        y = torch.empty(n, device=env.device).uniform_(y_lo, y_hi) + base_pos[1]
+        z = torch.full((n,), base_pos[2], device=env.device)
+        yaw = torch.empty(n, device=env.device).uniform_(-torch.pi, torch.pi)
+        quat = quat_from_angle_axis(yaw, torch.tensor([0.0, 0.0, 1.0], device=env.device).expand(n, 3))
+
+        pos = torch.stack([x, y, z], dim=-1) + env.scene.env_origins[env_ids]
+        pose = torch.cat([pos, quat], dim=-1)
+        obj.write_root_pose_to_sim(pose, env_ids=env_ids)
+        obj.write_root_velocity_to_sim(torch.zeros(n, 6, device=env.device), env_ids=env_ids)
+
+        for k, i in enumerate(env_ids.tolist()):
+            # x/y are env-local (origins are added only for the sim write above)
+            _record(env, f"{name}_pose", i, {
+                "pos_xy": [round(float(x[k]), 4), round(float(y[k]), 4)],
+                "yaw_rad": round(float(yaw[k]), 4),
+            })
