@@ -11,6 +11,7 @@ type Entry = {
   labeled: boolean;
   failures: number;
   has_params: boolean;
+  audit?: { rejection_rate: number; warn: number; label_flags: number } | null;
 };
 
 const TITLES: Record<string, string> = {
@@ -42,6 +43,7 @@ export default function DatasetList() {
             <th>Cams @ fps</th>
             <th>Labels</th>
             <th>World params</th>
+            <th>Audit</th>
           </tr>
         </thead>
         <tbody>
@@ -59,6 +61,12 @@ export default function DatasetList() {
               </td>
               <td>{d.labeled ? `✓ (${d.failures} failures)` : "—"}</td>
               <td>{d.has_params ? "✓ full record" : "—"}</td>
+              <td>
+                {d.audit
+                  ? `✓ ${(100 * d.audit.rejection_rate).toFixed(0)}% rejected` +
+                    (d.audit.warn ? ` · ${d.audit.warn} warn` : "")
+                  : "—"}
+              </td>
             </tr>
           ))}
         </tbody>

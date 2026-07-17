@@ -21,6 +21,8 @@ import pandas as pd
 
 
 def clip(src: Path, start: float, end: float, dst: Path):
+    if dst.exists():  # clips are content-stable per (episode, cam) — reruns only refresh JSON
+        return
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-ss", str(start), "-to", str(end), "-i", str(src),
          "-c:v", "libx264", "-crf", "21", "-preset", "veryfast", "-pix_fmt", "yuv420p",
@@ -30,6 +32,8 @@ def clip(src: Path, start: float, end: float, dst: Path):
 
 
 def thumb(src: Path, at: float, dst: Path):
+    if dst.exists():
+        return
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-ss", str(at), "-i", str(src),
          "-frames:v", "1", "-q:v", "4", str(dst)],
@@ -55,6 +59,12 @@ def main():
     # params sidecar is a hearth extra — external LeRobot datasets don't have one
     params_file = ds / "params.parquet"
     params = pd.read_parquet(params_file) if params_file.exists() else pd.DataFrame(columns=["episode_index"])
+    # audit report (plan-1A step 1) — written by hearth.data.audit_dataset
+    audit_file = ds / "audit_report.json"
+    audit = json.loads(audit_file.read_text()) if audit_file.exists() else None
+    audit_by_ep = (
+        {e["episode_index"]: e for e in audit["episodes"]} if audit else {}
+    )
     info = json.loads((ds / "meta" / "info.json").read_text())
     cams = [k.removeprefix("observation.images.") for k in info["features"] if k.startswith("observation.images.")]
 
@@ -82,6 +92,11 @@ def main():
                     "params": d,
                 }
             )
+            if "outcome" in p.columns and pd.notna(p.iloc[0]["outcome"]):
+                rec["outcome"] = str(p.iloc[0]["outcome"])
+        if ep in audit_by_ep:
+            a = audit_by_ep[ep]
+            rec["audit"] = {"verdict": a["verdict"], "flags": [f["flag"] for f in a["flags"]]}
         episodes.append(rec)
         if ep % 20 == 0:
             print(f"episode {ep} done", flush=True)
@@ -110,6 +125,18 @@ def main():
         "labeled": bool(labeled),
         "failures": sum(1 for e in labeled if not e["success"]),
         "has_params": (ds / "params.parquet").exists(),
+        "hdris": int(params["hdri"].nunique()) if "hdri" in params.columns else None,
+        "audit": (
+            {
+                "generated": audit["generated"],
+                "rejection_rate": audit["summary"]["rejection_rate"],
+                "warn": audit["summary"]["warn"],
+                "label_flags": audit["summary"]["label_flags"],
+                "checks_run": audit["checks_run"],
+            }
+            if audit
+            else None
+        ),
     }
     index["datasets"] = [d for d in index["datasets"] if d["id"] != entry["id"]] + [entry]
     index_file.write_text(json.dumps(index, indent=1))
