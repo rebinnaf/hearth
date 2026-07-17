@@ -1,0 +1,195 @@
+"""Shared audit vocabulary: thresholds, flag severities, report schema.
+
+Both audit stages (intermediates sim-side, shipped dataset Mac-side) and the
+converter's rejection hook import this, so verdicts mean the same thing
+everywhere. stdlib + numpy only — importable in every env (sim conda,
+lerobot conda, Mac venv).
+
+Verdict model: a check that fails attaches a named flag to the episode; each
+flag name has a fixed severity; the episode verdict is the worst severity
+among its flags. `reject` episodes are dropped at conversion (and counted in
+the rejection rate on the dataset card); `warn` ships but is visible in the
+report and viewer.
+"""
+
+import json
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+OK, WARN, REJECT = "ok", "warn", "reject"
+_ORDER = {OK: 0, WARN: 1, REJECT: 2}
+
+AUDIT_VERSION = 1
+
+# outcome taxonomy (plan1a doc) — enum shared by outcome.py and the checks
+OUTCOMES = (
+    "success",
+    "success_then_drop",
+    "drop_during_lift",
+    "miss",
+    "knock_over",
+    "stall_timeout",
+    "unknown",
+)
+
+FAILURE_MODES = ("none", "offset_grasp", "early_release", "shallow_descend")
+
+
+@dataclass
+class AuditCfg:
+    """All audit thresholds. Values assume 50 fps episodes.
+
+    Teleport thresholds carry ~3x headroom over the maxima observed on the
+    shipped demo-v2 / 100ep sets (recorded in plan1a-requirements-and-steps.md)
+    so they trip on discontinuities, not on fast-but-real motion.
+    """
+
+    # C2 teleport: max plausible per-step deltas
+    max_joint_step_rad: float = 0.2
+    max_ee_step_m: float = 0.10
+    # C1 tensor sanity
+    quat_norm_tol: float = 0.02
+    gripper_cmd_tol: float = 1e-3  # |abs(gripper cmd) - 1| above this = out of {-1,+1}
+    # C3 stats envelope (precomputed per-episode stats vs actual data)
+    stats_tol: float = 1e-3
+    # C4 video
+    black_luma_max: float = 8.0  # mean 8-bit luma below this = black frame
+    frozen_mad_max: float = 0.5  # mean |delta| between consecutive frames below this = identical
+    black_frac_reject: float = 0.5  # fraction of frames black
+    frozen_frac_warn: float = 0.7  # HOLD keeps the scene static — some identity is legitimate
+    frozen_frac_reject: float = 0.9  # near-total identity = frozen camera
+    frame_count_tol: int = 3  # decoded-vs-expected frame count slack (seek boundaries)
+    # C5 label heuristics / holding band (mirrors SuccessCfg)
+    min_finger_gap: float = 0.008  # below = pinched air
+    # "open at end" is judged against the episode's own initial (open) gap:
+    # wide-cup holds sit only ~3 mm below full open (0.0775 vs 0.080 seen on
+    # the 100ep set), so a fixed absolute threshold can't separate them
+    open_gap_margin: float = 0.002  # within this of initial open gap = not holding
+    # intermediates-stage extras
+    stale_frac_reject: float = 0.9  # recorder's stale_frame_frac (it already warns > 0.8)
+
+
+# flag name -> severity; unknown flags default to WARN so a new check can
+# never silently reject
+FLAG_SEVERITY = {
+    # C1
+    "nan_state": REJECT,
+    "nan_action": REJECT,
+    "state_dim": REJECT,
+    "action_dim": REJECT,
+    "quat_norm": WARN,
+    "gripper_range": WARN,
+    # C2
+    "teleport_joint": REJECT,
+    "teleport_ee": REJECT,
+    # C3
+    "frame_index_gap": REJECT,
+    "length_mismatch": REJECT,
+    "index_range": REJECT,
+    "stats_envelope": WARN,
+    # C4
+    "video_missing": REJECT,
+    "video_short": REJECT,
+    "video_black": REJECT,
+    "video_frozen": REJECT,
+    "video_static_warn": WARN,
+    # C5
+    "label_open_at_end": WARN,
+    "label_release_before_end": WARN,
+    "label_mismatch": WARN,  # stage-1 outcome-vs-latch cross-check
+    # C6 / sidecar
+    "params_row_missing": WARN,
+    "failure_mode_unknown": WARN,
+    "outcome_unknown": WARN,
+    # intermediates
+    "stale_frames": REJECT,
+    "alignment_gripper": REJECT,
+    "alignment_home_echo": REJECT,
+}
+
+
+def flag_severity(name: str) -> str:
+    return FLAG_SEVERITY.get(name, WARN)
+
+
+def verdict_of(flags: list[dict]) -> str:
+    v = OK
+    for f in flags:
+        s = flag_severity(f["flag"])
+        if _ORDER[s] > _ORDER[v]:
+            v = s
+    return v
+
+
+def flag(name: str, detail: str = "") -> dict:
+    return {"flag": name, "severity": flag_severity(name), "detail": detail}
+
+
+def episode_record(episode_index: int, flags: list[dict]) -> dict:
+    return {"episode_index": int(episode_index), "verdict": verdict_of(flags), "flags": flags}
+
+
+def make_report(
+    source: str,
+    stage: str,
+    cfg: AuditCfg,
+    episodes: list[dict],
+    checks_run: list[str],
+    checks_skipped: list[dict] | None = None,
+    dataset_flags: list[dict] | None = None,
+    observed: dict | None = None,
+) -> dict:
+    """Assemble the report written as audit_report.json / audit_summary.json."""
+    n = len(episodes)
+    counts = {OK: 0, WARN: 0, REJECT: 0}
+    for e in episodes:
+        counts[e["verdict"]] += 1
+    label_flags = sum(
+        1 for e in episodes if any(f["flag"].startswith("label_") for f in e["flags"])
+    )
+    return {
+        "audit_version": AUDIT_VERSION,
+        "stage": stage,  # "intermediates" | "dataset"
+        "source": source,
+        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "cfg": asdict(cfg),
+        "checks_run": checks_run,
+        "checks_skipped": checks_skipped or [],
+        "summary": {
+            "episodes": n,
+            "ok": counts[OK],
+            "warn": counts[WARN],
+            "rejected": counts[REJECT],
+            "rejection_rate": round(counts[REJECT] / n, 4) if n else 0.0,
+            "label_flags": label_flags,
+            "dataset_flags": dataset_flags or [],
+            "observed": observed or {},
+        },
+        "episodes": episodes,
+    }
+
+
+def write_report(path: Path, report: dict) -> None:
+    path.write_text(json.dumps(report, indent=1))
+
+
+def load_report(path: Path) -> dict:
+    return json.loads(path.read_text())
+
+
+def load_verdicts(record_dir: Path) -> dict[int, dict]:
+    """Stage-1 verdicts for the converter: episode_index -> episode record.
+
+    Reads <record_dir>/audit.jsonl (one episode record per line). Returns {}
+    if no audit has been run (converter's --audit auto proceeds, require aborts).
+    """
+    f = Path(record_dir) / "audit.jsonl"
+    if not f.exists():
+        return {}
+    out = {}
+    for line in f.read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            out[int(rec["episode_index"])] = rec
+    return out

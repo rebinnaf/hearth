@@ -1,0 +1,67 @@
+# Plan 1 Part A — requirements and steps (dataset quality upgrades)
+
+Working doc for Part A of `plan-1-dataset-generation.md`: per-episode audits, coverage surfacing, observed-outcome taxonomy, trajectory diversity. Companion to STATUS.md — update the checkboxes here as steps land.
+
+**Agreed scope decisions (2026-07-18):**
+- The 10k regeneration (Part A's formal exit criterion) is **deferred** until Plan 2 needs it. Part A is built and validated on the two local datasets (`datasets/hearth-lift-cup-demo-v2`, `datasets/hearth-lift-cup-100ep`) plus one small instance session.
+- Mac-side tooling is lerobot-free (pandas/pyarrow/numpy in `~/.venvs/hearth-lerobot` + ffmpeg), same discipline as `build_viewer_data.py` / `rerun_local.py`.
+- Steps 1–4 are Mac-only (zero GPU spend); steps 5–8 are sim-side code written on the Mac; step 9 is one batched instance session that validates everything.
+
+---
+
+## Architecture
+
+**Two-stage audit, one shared vocabulary** (`hearth/data/audit_common.py`: thresholds dataclass, `ok|warn|reject` verdicts, flag→severity map, report schema):
+
+- **Stage 1 — intermediates audit** (`audit_intermediates.py`, numpy-only): runs on recorder output (npz + `episodes.jsonl`) where privileged signals (cup pose) exist. Writes `<record_dir>/audit.jsonl` + `audit_summary.json`. The converter consumes these verdicts and skips rejects.
+- **Stage 2 — shipped-dataset audit** (`audit_dataset.py`, Mac): runs on final LeRobot-v3 datasets, no lerobot import. Writes `<dataset>/audit_report.json` next to `params.parquet`. Independent re-verification of the shipped artifact; this is what the dataset card cites.
+
+**Outcome taxonomy** — observed OUTCOME, orthogonal to the injected cause (`failure_mode` column is unchanged):
+
+| outcome | detection (sim-side, per-step cup pose + state/action) |
+|---|---|
+| `success` | latch fired AND held at end (cup high, fingers in holding band, close commanded) |
+| `success_then_drop` | latch fired but final cup_z back near table — the known ~2.8 % early-release caveat (WEEK4.md) |
+| `drop_during_lift` | no latch; cup rose ≥ 5 cm then returned. Evidence: `released` (open was commanded) vs `slip` (cmd stayed closed) |
+| `miss` | cup never rose > 2 cm and finger gap < 8 mm after CLOSE (pinched air) |
+| `knock_over` | cup tilt > 60° from upright, or xy-displaced > 5 cm from settled pose, without lift |
+| `stall_timeout` | controller state-machine timeout, no grasp |
+
+Classified once in numpy (`hearth/data/outcome.py`) at recording time — an implementation *independent* of the torch `SuccessTracker`, so the audit can cross-check them (`label_mismatch`). `success` column semantics stay frozen (latch) for comparability with the 5k set; strictness is a conversion knob `--label_policy {keep,relabel,reject}` (default `keep`).
+
+## Audit check catalog
+
+Stage 2 (shipped dataset; per episode unless noted):
+
+| id | check | severity on fail |
+|---|---|---|
+| C1 | tensor sanity: NaN/inf, state dim 16 / action dim 8, quat norms ≈ 1, gripper cmd ∈ {−1,+1} | reject (NaN/dim) / warn (norms) |
+| C2 | teleport: max per-step joint / EE-pos deltas vs thresholds (50 fps) | reject |
+| C3 | index integrity: `frame_index` contiguous, lengths match meta, global index ranges consistent, per-episode stats envelope matches actual data | reject / warn (stats) |
+| C4 | video: ffprobe packet count per chunk vs summed lengths (dataset-level); per-episode raw decode → non-black, non-frozen (HOLD keeps scenes legitimately static — only near-total identity rejects) | reject |
+| C5 | label heuristics (shipped-data proxy, no cup pose): success episodes must end gripper-closed with finger gap in holding band; open-after-close in a success episode flags `label_release_before_end` | warn |
+| C6 | params sidecar: row per episode, `failure_mode` in enum, success rate; missing optional columns (100ep schema) = skipped, not failed | warn |
+
+Stage 1 (intermediates) adds: recorded `stale_frame_frac` threshold, black frames on raw npz RGB, both alignment witnesses generalized from `check_alignment.py` (gripper causality + HOME echo), and — when cup-pose extras are present — full outcome classification + label cross-check.
+
+## Steps and exit criteria
+
+- [x] **0. This doc** + STATUS.md pointer.
+- [x] **1. Shipped-dataset audit** (`audit_common.py`, `audit_dataset.py`) — done 2026-07-18. Both local sets pass clean (~2.3 min each, full video decode); `audit_report.json` written into both dataset roots. Planted-defect test: NaN, EE teleport, dropped frame, flipped success label, black video, frozen video — all caught (parquet defects on a scratchpad copy of demo-v2; video detectors on synthetic clips). One real fix during verification: "open at end" is judged against the episode's own initial gap (wide-cup holds sit ~3 mm below full open — a fixed threshold false-positived 5 legit episodes on 100ep).
+- [ ] **2. Viewer surfacing.** `build_viewer_data.py` reads `audit_report.json` → per-episode verdicts in `episodes.json`, audit summary in `index.json`; stats page gets a dataset picker (`?d=`) + failure_mode/hdri/outcome CategoryBars + audit tile. Exit: both local sets render, 100ep degrades gracefully.
+- [ ] **3. Outcome classifier** (`outcome.py` + `tests/test_outcome.py`). Exit: synthetic fixture per outcome classifies correctly, incl. success-then-drop.
+- [ ] **4. Intermediates audit** (`audit_intermediates.py` + `tests/make_fixture_intermediates.py`). Exit: each planted defect (NaN, teleport, frozen cam, black cam, mislabel) caught; good episode passes.
+- [ ] **5. Conversion-time rejection.** `convert_to_lerobot.py --audit {auto,require,off} --label_policy {keep,relabel,reject}`; parallel/aggregate merge reports + `hdri_nunique ≥ 3` check. Exit: code review on Mac; runtime validation in step 9.
+- [ ] **6. Privileged extras.** Recorder `extras` (cup_pos, cup_quat, controller state → npz only, never shipped) + outcome classified at flush into episode params (auto-promoted to `params.parquet`). Exit: step 9 smoke run.
+- [ ] **7. Strategy variants.** `GraspCfg`: `side_grasp_frac`, `speed_scale=(0.7,1.3)`, `pause_prob/pause_s`; per-episode strategy + grasp-quat sampling; `strategy_params()` recorded. Exit: step 9 gates — ≥ 70 % per strategy at fail_frac 0 (watch side-grasp clearance vs 0.72 cup-scale cap).
+- [ ] **8. Scene diversity.** Fabric PBR category, `tablecloth_prob=0.4` via `randomize_table_texture` (records `tablecloth`), distractor `count` recorded. Backdrop coverage (≥ 3 HDRIs) enforced at aggregation. Exit: step 9 pixels.
+- [ ] **9. Instance session (~2–3 h).** (1) fetch fabric PBR → NFS; (2) 8-ep `--record` smoke with extras → `audit_intermediates` on real data; (3) 20-ep top-down regression gate; (4) 20-ep side-grasp gate + tune; (5) 60-ep mixed run (`fail_frac 0.3 --side_frac 0.3 --pause_prob 0.2`, tablecloth + distractors) → convert `--audit require`; (6) rsync → Mac audit + viewer rebuild → stats QA with user → STATUS/NOTES → user commits. **This is the Part A exit gate at small scale.**
+- [ ] **10. Camera realism: deferred.** Unwired `cam_noise_std` / `exposure_ev` cfg fields + roadmap note only.
+
+## Notes / gotchas
+
+- Two params schemas coexist: 100ep predates failure injection (no `failure_mode`/`hdri`/`batch` columns). All audit/coverage code treats params columns as optional.
+- `hdri` is per-RUN (single global dome prim) — backdrop coverage counts per batch, never per episode.
+- Shipped parquet has no cup pose (privileged, intermediates-only) — full label re-verification lives in Stage 1; Stage 2's C5 is a deliberate proxy.
+- Teleport thresholds: observed maxima on the shipped sets (2026-07-18, demo-v2): max joint step 0.052 rad, max EE step 0.036 m per step at 50 fps. Thresholds set with ~3× headroom: `max_joint_step_rad=0.2`, `max_ee_step_m=0.10` (a real teleport — cup respawn, reset leak — is ≥ 0.3 m).
+- demo-v2 label-check result: 0 flags is **correct** — all 17 early_release episodes are labeled failure because the ≤1.0 s release-window fix (user QA 2026-07-15) landed before this set was generated. The ~2.8 % `success_then_drop` caveat lives in the 5k set (NFS) — audit it in step 9.

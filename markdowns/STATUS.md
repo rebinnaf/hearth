@@ -6,7 +6,12 @@
 
 ---
 
-## Current state (updated 2026-07-15 evening: **REALISM SPRINT SHIPPED** — kitchen demo set live in viewer)
+## Current state (updated 2026-07-18: **PLAN 1 PART A STARTED** — dataset quality upgrades)
+
+- **Plans 1–3 written** (`markdowns/plan-1-dataset-generation.md`, `plan-2-training-verification.md`, `plan-3-infrastructure.md`). Plan 1 Part A (audits, coverage, outcome taxonomy, trajectory diversity) is in progress — working doc with step checkboxes: **`markdowns/plan1a-requirements-and-steps.md`**. Agreed: 10k regen deferred until Plan 2 needs it; steps 1–4 are Mac-only, sim work batches into one instance session (step 9).
+- **Step 1 DONE (2026-07-18): shipped-dataset audit** — new `hearth/data/audit_common.py` (shared thresholds/verdicts/report schema) + `hearth/data/audit_dataset.py` (lerobot-free, C1–C6 checks incl. full video decode). Both local 100-ep sets audit **clean** (`audit_report.json` now in each dataset root); planted defects (NaN/teleport/dropped-frame/mislabel/black/frozen) all caught. Note: demo-v2's 0 label flags is *correct* — all 17 early_release eps are labeled failure post release-window fix; the ~2.8 % caveat is in the 5k set (audit in step 9).
+
+## Previous state (2026-07-15 evening: **REALISM SPRINT SHIPPED** — kitchen demo set live in viewer)
 
 - **Realism sprint** ✅ (2026-07-15, second instance session, ~4.5 h ≈ $3.40, instance API-terminated) — kitchen HDRI domes (7 curated, per-run axis), textured floor, PBR tables, grounded arm (pedestal + full-height table block), 3 distractor mugs. Gate 20/20 (100%). Debug trail in NOTES (libGLU zombie, env_ids=None, floor height, props path, 100x MultiUsd-scale mugs — scale/color randomization on props parked). **`datasets/hearth-lift-cup-demo-v2`**: 100 eps / 4 kitchens / 39% labeled failures, on NFS + Mac; viewer repointed — failure filters live. Old gray-void sets remain for the pipeline-progress story.
 - **Next:** user QA of the kitchen viewer -> then the held ship-items: 512² showcase + video (next instance session), deploy, WEEK5/6 wrap + tags, checkpoint meeting.
