@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+
 OK, WARN, REJECT = "ok", "warn", "reject"
 _ORDER = {OK: 0, WARN: 1, REJECT: 2}
 
@@ -124,6 +126,77 @@ def verdict_of(flags: list[dict]) -> str:
 
 def flag(name: str, detail: str = "") -> dict:
     return {"flag": name, "severity": flag_severity(name), "detail": detail}
+
+
+# --- shared per-episode array checks (state (T,16) f, action (T,8) f) ---
+# used by both audit stages; numpy only
+
+STATE_DIM, ACTION_DIM = 16, 8
+FINGERS = slice(7, 9)
+STATE_QUAT = slice(12, 16)
+ACT_QUAT = slice(3, 7)
+EE_POS = slice(9, 12)
+JOINTS = slice(0, 7)
+ACT_POS_SLICE = slice(0, 3)
+ACT_GRIP = 7
+
+
+def check_tensors(state: np.ndarray, action: np.ndarray, cfg: "AuditCfg") -> list[dict]:
+    flags = []
+    if state.ndim != 2 or state.shape[1] != STATE_DIM:
+        return [flag("state_dim", f"shape {state.shape}")]
+    if action.ndim != 2 or action.shape[1] != ACTION_DIM:
+        return [flag("action_dim", f"shape {action.shape}")]
+    if not np.isfinite(state).all():
+        bad = int(np.argwhere(~np.isfinite(state))[0][0])
+        flags.append(flag("nan_state", f"first at t={bad}"))
+    if not np.isfinite(action).all():
+        bad = int(np.argwhere(~np.isfinite(action))[0][0])
+        flags.append(flag("nan_action", f"first at t={bad}"))
+    if flags:  # norms/deltas are meaningless with NaNs present
+        return flags
+    for name, q in (("state ee_quat", state[:, STATE_QUAT]), ("action quat", action[:, ACT_QUAT])):
+        err = np.abs(np.linalg.norm(q, axis=1) - 1.0).max()
+        if err > cfg.quat_norm_tol:
+            flags.append(flag("quat_norm", f"{name} off by {err:.4f}"))
+    grip_err = np.abs(np.abs(action[:, ACT_GRIP]) - 1.0).max()
+    if grip_err > cfg.gripper_cmd_tol:
+        flags.append(flag("gripper_range", f"|cmd| off {grip_err:.4f}"))
+    return flags
+
+
+def check_teleport(state: np.ndarray, cfg: "AuditCfg", observed: dict) -> list[dict]:
+    flags = []
+    dj = np.abs(np.diff(state[:, JOINTS], axis=0)).max(axis=1)
+    de = np.linalg.norm(np.diff(state[:, EE_POS], axis=0), axis=1)
+    observed["max_joint_step_rad"] = max(observed.get("max_joint_step_rad", 0.0), float(dj.max()))
+    observed["max_ee_step_m"] = max(observed.get("max_ee_step_m", 0.0), float(de.max()))
+    if dj.max() > cfg.max_joint_step_rad:
+        flags.append(flag("teleport_joint", f"{dj.max():.3f} rad at t={int(dj.argmax())}"))
+    if de.max() > cfg.max_ee_step_m:
+        flags.append(flag("teleport_ee", f"{de.max():.3f} m at t={int(de.argmax())}"))
+    return flags
+
+
+def check_labels(state: np.ndarray, action: np.ndarray, success, cfg: "AuditCfg") -> list[dict]:
+    if success is not True:  # heuristics only sanity-check positive labels
+        return []
+    flags = []
+    gap = state[:, FINGERS].sum(axis=1)
+    closed_cmd = action[:, ACT_GRIP] < 0
+    open_ref = float(gap[:5].mean())  # episode starts in HOME with gripper open
+    held_at_end = (
+        bool(closed_cmd[-1])
+        and cfg.min_finger_gap < gap[-1] < open_ref - cfg.open_gap_margin
+    )
+    if not held_at_end:
+        flags.append(flag("label_open_at_end",
+                          f"success episode ends gap={gap[-1]:.4f} (open ref {open_ref:.4f}), "
+                          f"closed_cmd={bool(closed_cmd[-1])}"))
+    if np.any(closed_cmd[:-1] & ~closed_cmd[1:]):
+        t = int(np.flatnonzero(closed_cmd[:-1] & ~closed_cmd[1:])[0]) + 1
+        flags.append(flag("label_release_before_end", f"gripper reopened at t={t}"))
+    return flags
 
 
 def episode_record(episode_index: int, flags: list[dict]) -> dict:
