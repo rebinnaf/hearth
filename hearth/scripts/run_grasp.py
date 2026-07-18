@@ -38,6 +38,7 @@ import gymnasium as gym
 import torch
 
 import hearth.tasks  # noqa: F401
+from hearth.data.outcome import classify_episode
 from hearth.data.recorder import EpisodeRecorder
 from hearth.tasks.lift_cup.events import param_store
 from hearth.tasks.lift_cup.grasp_controller import CLOSE, HOME, GraspCfg, GraspController
@@ -198,6 +199,17 @@ def main():
                         f"{'SUCCESS' if ok else 'FAIL'}{' (state timeouts!)' if had_timeout else ''}",
                         flush=True,
                     )
+                    if recorder is not None:
+                        # classify the observed outcome from the buffered privileged
+                        # signals before the buffer is flushed away
+                        arrs = recorder.buffers(i)
+                        if "cup_pos" in arrs:
+                            outcome, ev = classify_episode(
+                                arrs["state"], arrs["action"], arrs["cup_pos"], arrs["cup_quat"],
+                                success_latch=ok, timed_out=had_timeout,
+                            )
+                            episode_params.setdefault(i, {})["outcome"] = outcome
+                            episode_params[i]["outcome_evidence"] = ev
                     record = {"episode": len(results), "env": i, "success": ok}
                     record.update(episode_params.get(i, {}))
                     print("PARAMS " + json.dumps(record), flush=True)
@@ -233,7 +245,13 @@ def main():
             if recorder is not None:
                 ee_quat = scene["ee_frame"].data.target_quat_w[..., 0, :]
                 rgb, state, depth = capture_obs(ee_pos, ee_quat)
-                recorder.add_frames(rgb, state, actions.float().cpu().numpy(), depth)
+                extras = {
+                    # privileged, intermediates-only (outcome classifier + stage-1 audit)
+                    "cup_pos": cup_pos.float().cpu().numpy(),
+                    "cup_quat": scene["object"].data.root_quat_w.float().cpu().numpy(),
+                    "controller_state": controller.state.cpu().numpy(),
+                }
+                recorder.add_frames(rgb, state, actions.float().cpu().numpy(), depth, extras)
 
     n = len(results)
     rate = sum(results) / n if n else 0.0

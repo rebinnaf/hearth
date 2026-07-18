@@ -161,6 +161,7 @@ def main():
             flags += check_frames(data[key], cam, stale.get(cam), cfg, observed)
 
         # privileged label cross-check — only when cup-pose extras are recorded
+        outcome = None
         if clean and "cup_pos" in data and "cup_quat" in data:
             n_outcome_checked += 1
             outcome, ev = classify_episode(
@@ -176,6 +177,8 @@ def main():
 
         rec = episode_record(ep, flags)
         rec["success"] = success
+        if outcome is not None:
+            rec["outcome"] = outcome  # converter's --label_policy relabel/reject reads this
         episodes.append(rec)
 
     if n_outcome_checked:

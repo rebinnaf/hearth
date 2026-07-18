@@ -14,7 +14,12 @@ Intermediate layout:
                                            success, params, stale-frame stats
     <out_dir>/episodes/episode_000000.npz  rgb_<cam> (T,H,W,3) u8,
                                            [depth_<cam> (T,H,W) f16,]
-                                           state (T,16) f32, action (T,8) f32
+                                           state (T,16) f32, action (T,8) f32,
+                                           [extras: e.g. cup_pos (T,3), cup_quat (T,4)]
+
+Extras are privileged per-step signals (cup pose, controller state) for the
+outcome classifier and the intermediates audit. Like depth, they live in the
+npz only — the converter never ships them.
 
 Alignment contract (the classic off-by-one lives or dies here): a frame is
 (obs_t, action_t) where action_t was computed FROM obs_t and is applied at the
@@ -73,6 +78,7 @@ class EpisodeRecorder:
         state: np.ndarray,  # (N, state_dim) float32
         action: np.ndarray,  # (N, action_dim) float32
         depth: dict[str, np.ndarray] | None = None,  # cam -> (N, H, W) float
+        extras: dict[str, np.ndarray] | None = None,  # name -> (N, ...) privileged per-step signals
     ):
         """Append the current step for every env. Arrays are copied (sim reuses buffers)."""
         for i in range(self.num_envs):
@@ -83,8 +89,20 @@ class EpisodeRecorder:
                 buf[f"rgb_{cam}"].append(rgb[cam][i].copy())
                 if self.record_depth:
                     buf[f"depth_{cam}"].append(depth[cam][i].astype(np.float16))
+            if extras:
+                for k, v in extras.items():
+                    buf.setdefault(k, []).append(v[i].copy())
         if not self._meta_written:
-            self._write_meta(rgb, state, action)
+            self._write_meta(rgb, state, action, sorted(extras) if extras else [])
+
+    def buffers(self, env_id: int) -> dict[str, np.ndarray]:
+        """Stacked arrays of the in-flight episode for env_id — lets the caller
+        classify the outcome (hearth.data.outcome) before flush(). Empty dict
+        if nothing is buffered."""
+        buf = self._buf[env_id]
+        if not buf["action"]:
+            return {}
+        return {k: np.stack(v) for k, v in buf.items() if v}
 
     def flush(self, env_id: int, success: bool, params: dict) -> int | None:
         """Episode in `env_id` just ended: write it out and clear the buffer.
@@ -134,7 +152,7 @@ class EpisodeRecorder:
         same = [np.array_equal(frames[t], frames[t - 1]) for t in range(1, len(frames))]
         return round(float(np.mean(same)), 4)
 
-    def _write_meta(self, rgb: dict, state: np.ndarray, action: np.ndarray):
+    def _write_meta(self, rgb: dict, state: np.ndarray, action: np.ndarray, extras: list[str]):
         cam0 = rgb[self.camera_names[0]]
         meta = {
             "schema_version": SCHEMA_VERSION,
@@ -145,6 +163,7 @@ class EpisodeRecorder:
             "state_dim": int(state.shape[1]),
             "action_dim": int(action.shape[1]),
             "record_depth": self.record_depth,
+            "extras": extras,
         }
         (self.out_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         self._meta_written = True

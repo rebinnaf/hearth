@@ -251,6 +251,48 @@ def load_report(path: Path) -> dict:
     return json.loads(path.read_text())
 
 
+def merge_conversion_reports(reports: list[dict], source: str) -> dict:
+    """Merge per-shard conversion reports (make_report stage='conversion')
+    into one, renumbering episode_index sequentially in shard order — the
+    same order lerobot's aggregate_datasets assigns. Used by convert_parallel
+    and aggregate_batches; lerobot-free so it's testable on the Mac.
+    """
+    episodes: list[dict] = []
+    relabeled: list = []
+    skipped: dict[str, list] = {}
+    src_total = 0
+    checks_run: list[str] = []
+    checks_skipped: list[dict] = []
+    for rep in reports:
+        for e in rep["episodes"]:
+            e = dict(e)
+            e["episode_index"] = len(episodes)
+            episodes.append(e)
+        s = rep["summary"]
+        src_total += s.get("source_episodes", s["episodes"])
+        for k, v in s.get("skipped", {}).items():
+            skipped.setdefault(k, []).extend(v)
+        relabeled += s.get("relabeled", [])
+        for c in rep.get("checks_run", []):
+            if c not in checks_run:
+                checks_run.append(c)
+        for c in rep.get("checks_skipped", []):
+            if c not in checks_skipped:
+                checks_skipped.append(c)
+    merged = make_report(source, "conversion", AuditCfg(), episodes, checks_run, checks_skipped)
+    merged["cfg"] = reports[0]["cfg"]  # shards share one cfg; keep it verbatim
+    n_skipped = sum(len(v) for v in skipped.values())
+    merged["summary"].update(
+        {
+            "source_episodes": src_total,
+            "skipped": skipped,
+            "relabeled": relabeled,
+            "rejection_rate": round(n_skipped / src_total, 4) if src_total else 0.0,
+        }
+    )
+    return merged
+
+
 def load_verdicts(record_dir: Path) -> dict[int, dict]:
     """Stage-1 verdicts for the converter: episode_index -> episode record.
 

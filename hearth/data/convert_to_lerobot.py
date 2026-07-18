@@ -19,12 +19,17 @@ readable in-process (episode metadata is buffered; parquet writers stay open).
 import argparse
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root (hearth not installed in the lerobot env)
+
+from hearth.data.audit_common import AuditCfg, load_verdicts, make_report, write_report
 
 STATE_NAMES = (
     [f"joint_pos_{i}" for i in range(1, 8)]
@@ -46,6 +51,16 @@ def main():
     )
     parser.add_argument("--start", type=int, default=0, help="first episode index (for parallel sharding)")
     parser.add_argument("--end", type=int, default=None, help="one past the last episode index")
+    parser.add_argument(
+        "--audit", type=str, default="auto", choices=("auto", "require", "off"),
+        help="consume stage-1 verdicts (<src>/audit.jsonl): auto = use if present, "
+             "require = abort when missing, off = ignore",
+    )
+    parser.add_argument(
+        "--label_policy", type=str, default="keep", choices=("keep", "relabel", "reject"),
+        help="what to do with label_mismatch episodes: keep (ship, flags visible in the "
+             "report), relabel success from the classified outcome, or reject them",
+    )
     args = parser.parse_args()
 
     src, out = Path(args.src), Path(args.out)
@@ -54,6 +69,11 @@ def main():
     episodes = episodes[args.start : args.end]
     if not episodes:
         raise SystemExit(f"no episodes in {src} (range {args.start}:{args.end})")
+
+    verdicts = {} if args.audit == "off" else load_verdicts(src)
+    if args.audit == "require" and not verdicts:
+        raise SystemExit(f"--audit require but no audit.jsonl in {src} — "
+                         f"run `python -m hearth.data.audit_intermediates --src {src}` first")
 
     if out.exists():
         if not args.overwrite:
@@ -93,7 +113,28 @@ def main():
 
     params_rows = []
     skipped = []
+    audit_rejected, label_rejected, relabeled = [], [], []
+    shipped_records = []  # stage-1 audit records of shipped episodes, reindexed
     for ep in episodes:
+        rec = verdicts.get(ep["episode_index"])
+        if rec is not None and rec["verdict"] == "reject":
+            names = ",".join(f["flag"] for f in rec["flags"])
+            print(f"AUDIT-REJECTED episode {ep['episode_index']}: {names}", flush=True)
+            audit_rejected.append(ep["episode_index"])
+            continue
+        mismatch = rec is not None and any(f["flag"] == "label_mismatch" for f in rec["flags"])
+        if mismatch and args.label_policy == "reject":
+            print(f"LABEL-REJECTED episode {ep['episode_index']}", flush=True)
+            label_rejected.append(ep["episode_index"])
+            continue
+        success = ep["success"]
+        if mismatch and args.label_policy == "relabel" and rec.get("outcome") is not None:
+            new_success = rec["outcome"] == "success"
+            if new_success != success:
+                print(f"RELABELED episode {ep['episode_index']}: success {success} -> {new_success} "
+                      f"(outcome={rec['outcome']})", flush=True)
+                relabeled.append(ep["episode_index"])
+                success = new_success
         try:
             data = np.load(src / ep["file"])
             length = ep["length"]
@@ -115,24 +156,55 @@ def main():
         # promote every randomization param to its own column (week-5 filtering);
         # params_json keeps full fidelity
         promoted = pd.json_normalize(ep["params"]).iloc[0].to_dict() if ep["params"] else {}
+        if rec is not None and rec.get("outcome") is not None and "outcome" not in promoted:
+            promoted["outcome"] = rec["outcome"]  # older recordings: outcome known only to the audit
         params_rows.append(
             {
                 # index within THIS dataset (skips shift it) — the join key for the loader.
                 # source_episode_index preserves the recording-run identity.
                 "episode_index": len(params_rows),
                 "source_episode_index": ep["episode_index"],
-                "success": ep["success"],
+                "success": success,
                 "length": length,
                 **promoted,
                 "params_json": json.dumps(ep["params"]),
             }
         )
+        if rec is not None:
+            shipped_records.append(
+                {**rec, "episode_index": len(params_rows) - 1, "source_episode_index": ep["episode_index"]}
+            )
         print(f"converted episode {ep['episode_index']} ({length} frames)", flush=True)
     if skipped:
         (out / "skipped_episodes.json").write_text(json.dumps(skipped))
 
     dataset.finalize()
     pd.DataFrame(params_rows).to_parquet(out / "params.parquet", index=False)
+
+    if verdicts:
+        # ship the stage-1 audit with the dataset: per-episode records under
+        # their new indices + what got dropped on the way in. A later stage-2
+        # run (audit_dataset.py) overwrites this with its own report.
+        summary_file = src / "audit_summary.json"
+        stage1 = json.loads(summary_file.read_text()) if summary_file.exists() else None
+        report = make_report(str(src), "conversion", AuditCfg(), shipped_records,
+                             stage1["checks_run"] if stage1 else ["stage1_verdicts"],
+                             stage1["checks_skipped"] if stage1 else None)
+        if stage1:
+            report["cfg"] = stage1["cfg"]
+        n_skip = len(audit_rejected) + len(label_rejected) + len(skipped)
+        report["summary"].update({
+            "source_episodes": len(episodes),
+            "skipped": {"convert_error": skipped, "audit_reject": audit_rejected,
+                        "label_reject": label_rejected},
+            "relabeled": relabeled,
+            "label_policy": args.label_policy,
+            "rejection_rate": round(n_skip / len(episodes), 4),
+        })
+        write_report(out / "audit_report.json", report)
+        print(f"AUDIT_REPORT: {n_skip}/{len(episodes)} source episodes dropped "
+              f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)}), "
+              f"{len(relabeled)} relabeled", flush=True)
 
     # verification pass, exactly as a consumer would load it
     loaded = LeRobotDataset(repo_id=args.repo_id, root=out)

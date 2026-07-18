@@ -21,6 +21,10 @@ from pathlib import Path
 
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root (hearth not installed in the lerobot env)
+
+from hearth.data.audit_common import merge_conversion_reports, write_report
+
 
 def main():
     parser = argparse.ArgumentParser(description="Parallel npz -> LeRobotDataset conversion.")
@@ -33,6 +37,10 @@ def main():
     parser.add_argument("--keep_shards", action="store_true", help="don't delete shard datasets after aggregation")
     parser.add_argument("--start", type=int, default=0, help="first episode (wave conversion while recording continues)")
     parser.add_argument("--end", type=int, default=None, help="one past the last episode")
+    parser.add_argument("--audit", type=str, default="auto", choices=("auto", "require", "off"),
+                        help="passed through to shard converters (see convert_to_lerobot.py)")
+    parser.add_argument("--label_policy", type=str, default="keep", choices=("keep", "relabel", "reject"),
+                        help="passed through to shard converters")
     args = parser.parse_args()
 
     src, out = Path(args.src), Path(args.out)
@@ -67,7 +75,8 @@ def main():
             subprocess.Popen(
                 [sys.executable, str(converter), "--src", str(src), "--out", str(shard),
                  "--repo_id", f"{args.repo_id}-shard{w}", "--vcodec", args.vcodec,
-                 "--start", str(start), "--end", str(end)],
+                 "--start", str(start), "--end", str(end),
+                 "--audit", args.audit, "--label_policy", args.label_policy],
                 stdout=log, stderr=subprocess.STDOUT,
             )
         )
@@ -106,6 +115,17 @@ def main():
     if skipped:
         (out / "skipped_episodes.json").write_text(json.dumps(sorted(skipped)))
         print(f"WARNING: {len(skipped)} source episodes skipped: {sorted(skipped)}", flush=True)
+
+    shard_reports = [json.loads((s / "audit_report.json").read_text())
+                     for s in shards if (s / "audit_report.json").exists()]
+    if len(shard_reports) == len(shards):
+        merged = merge_conversion_reports(shard_reports, str(src))
+        write_report(out / "audit_report.json", merged)
+        ms = merged["summary"]
+        print(f"AUDIT_REPORT: rejection rate {ms['rejection_rate']:.1%} "
+              f"({ms['source_episodes']} source episodes)", flush=True)
+    elif shard_reports:
+        print("WARNING: only some shards produced audit reports — merged report not written", flush=True)
 
     # verification load, as a consumer would
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
