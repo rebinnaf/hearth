@@ -8,8 +8,8 @@ runtime scale/mass randomization terms are REMOVED (the known 100x MultiUsd
 scale bug — see lift_cup_env_cfg.py's realism notes and STATUS 2026-07-15).
 """
 
-import glob
 import math
+import os
 from pathlib import Path
 
 import isaaclab.sim as sim_utils
@@ -19,14 +19,18 @@ from hearth.assets_gen.registry import passing_usd_paths
 from hearth.tasks.lift_cup.lift_cup_env_cfg import HearthLiftCupEnvCfg
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-CUPS_DIR = _REPO_ROOT / "assets" / "cups"
+# instance keeps assets on NFS, not inside the repo copy — override via env
+CUPS_DIR = Path(os.environ.get("HEARTH_CUPS_DIR", _REPO_ROOT / "assets" / "cups"))
 
 
 @configclass
 class HearthRightCupEnvCfg(HearthLiftCupEnvCfg):
     def __post_init__(self):
         super().__post_init__()
-        self.episode_length_s = 10.0
+        # the full maneuver (9 states incl. two rotation phases) + the 60-step
+        # success hold needs headroom: at 10 s, episodes that righted the cup
+        # late ran out of latch time (gate6b: 15/20 ended upright, only 10 latched)
+        self.episode_length_s = 12.0
 
         # side-lying spawn: 90 deg about x, dropped from just above the table;
         # reset term randomizes yaw (tip direction) + position via the library

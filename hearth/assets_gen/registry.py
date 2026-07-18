@@ -71,6 +71,7 @@ def cup_params_by_usd(cups_dir: Path) -> dict[str, dict]:
     return {
         str(Path(cups_dir) / cup["usd"]): {"cup_id": cup["id"], **cup["params"]}
         for cup in reg["cups"]
+        if cup["usd"] is not None  # rejects carry params.json but no USD
     }
 
 

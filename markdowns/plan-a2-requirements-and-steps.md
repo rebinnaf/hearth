@@ -35,8 +35,14 @@ Sim-dynamic (instance): upright drift <5 mm & tilt <5° after 5 s; side-spawn re
 - [~] **A2-6 registry batch** — 300-cup run IN PROGRESS (95 % pass rate at last check).
 - [x] **A2-7 preview** — `preview_cups.py` → rerun Mesh3D grid + hidden collision-hull layer (pilot .rrd verified; full registry preview generated at wrap-up → `media/cups-preview.rrd`).
 - [x] **A2-8 scaffolding** — all files written + py_compiled; quaternion math numpy-proven.
-- [ ] **A2 instance gates** — one-cup schema validation → `gauntlet_sim` over registry (≥90 % of static passers) → canonical righting ≥70 % → registry righting ≥60 % (this session, after the batch lands).
-- [ ] **A2-10 Objaverse eval set** — optional; disk-gated (Mac at ~11 GiB free).
+- [x] **A2 instance gates** — DONE 2026-07-18 overnight:
+  - Schema validation: Mac-authored physics **perfect under PhysX** (0.0 drift/tilt upright) — no Kit fallback needed.
+  - `gauntlet_sim` full registry: **300/300 pass** (216 settle on side, 84 keep rolling — realistic; only explosive physics rejects). One-slice-per-process driver (`simulation_app.close()` hangs headless — py-spy diagnosed; `os._exit` + timeout wrappers).
+  - Righting, registry cups fixed pose: **14/20 (70 %)** — milestone-2 bar met. Randomized tips + positions: 45 % → 50 % (grasp-yaw folding into the reachable half-plane) → **18/20 (90 %)** at 12 s episodes (10 s starved the 60-step latch; 15/20 were ending upright but not latching) — **milestone-3 bar (60 %) exceeded**.
+  - Two-phase rotation design: rotate to 78° up high (wrist-friendly), LOWER, SQUARE the last 12° at the bottom with a dipped position target, release, retreat.
+  - **Canonical-cup gates are void**: the repo's `assets/cup/cup.usd` still references the YCB domed-bottom mug (35° handle-lean — it physically cannot stand within 10°). The week-2 SM_Mug_A2 rebuild never landed in this file; a naive rebuild hits the raw-asset 100× unit-scale trap. Backup at `cup.usd.ycb-backup` on the instance; registry cups are the go-forward path. **Flag for user: the lift task has been settling a leaning mug since day 3.**
+  - 8-ep righting record smoke: 7/8, `cup_id` resolved for all episodes under MultiUsd, intermediates audit 8/8 clean (grasp-taxonomy checks now task-gated).
+- [x] **A2-10 Objaverse eval set** — 15 CC-BY mugs (licenses + authors recorded) in `assets/cups_eval`, 4.2 MB of USDs, GLB cache cleared.
 
 ## Instance-session results so far (2026-07-18 overnight, merged with plan-1A step 9)
 

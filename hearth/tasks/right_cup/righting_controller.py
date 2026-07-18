@@ -23,12 +23,13 @@ PRE_GRASP = 1
 DESCEND = 2
 CLOSE = 3
 LIFT = 4
-ROTATE = 5
+ROTATE = 5  # bulk of the rotation, up high (to rotate_deg)
 LOWER = 6
-RELEASE = 7
-RETREAT = 8  # terminal — never advances
+SQUARE = 7  # finish the last degrees at the bottom (to rotate_full_deg)
+RELEASE = 8
+RETREAT = 9  # terminal — never advances
 
-STATE_NAMES = ["HOME", "PRE_GRASP", "DESCEND", "CLOSE", "LIFT", "ROTATE", "LOWER", "RELEASE", "RETREAT"]
+STATE_NAMES = ["HOME", "PRE_GRASP", "DESCEND", "CLOSE", "LIFT", "ROTATE", "LOWER", "SQUARE", "RELEASE", "RETREAT"]
 
 GRIPPER_OPEN = 1.0
 GRIPPER_CLOSE = -1.0
@@ -40,10 +41,25 @@ class RightCfg:
 
     # geometry
     pre_grasp_standoff: float = 0.10  # hover height above the grasp point
-    grasp_axis_frac: float = 0.5  # grasp point along the lying body axis (of cup height)
+    grasp_axis_frac: float = 0.5  # grasp point along the body axis, measured FROM THE BASE
+    # where the asset root sits along that axis: 0.0 = base-origin (procedural
+    # registry cups), 0.5 = center-origin (SM_Mug_A2 canonical — the same
+    # convention trap that broke the side grasp; see NOTES 2026-07-18)
+    cup_origin_frac: float = 0.0
     cup_height_m: float = 0.060  # fallback when the runner has no per-cup registry data
     lift_height: float = 0.10
-    rotate_deg: float = 90.0
+    # two-phase rotation (2026-07-18 debug): full-vertical UP HIGH leaves the
+    # wrist in a config whose IK floor is ~10 cm, and releasing with ANY
+    # residual tilt rolls the mug onto its handle (the 35-degree lean). So:
+    # rotate to 78 up high (friendly wrist), LOWER to base height, then SQUARE
+    # the last degrees at the bottom before releasing.
+    rotate_deg: float = 78.0
+    rotate_full_deg: float = 90.0
+    # squaring trades position for orientation and drifts the TCP ~2 cm UP,
+    # re-creating the release drop. Dip the SQUARE position target below the
+    # floor so the tradeoff nets out at the table, and give it time to sink.
+    square_dip_m: float = 0.03
+    square_s: float = 1.0
     rotate_rate_dps: float = 90.0  # wrist angle step rate during ROTATE
     table_z: float = 0.0  # env-local table-top height
     lower_clearance: float = 0.005  # cup base ends this far above the table
@@ -136,10 +152,19 @@ class RightingController:
         u_norm = torch.linalg.norm(u_h, dim=-1, keepdim=True).clamp_min(1e-6)
         u_h = u_h / u_norm  # horizontal lying direction (base -> mouth)
 
+        # axial offset from the ROOT to the grasp point (origin-aware); the
+        # grip-to-base distance used by LOWER stays grasp_axis_frac * height
         grip_offset = cfg.grasp_axis_frac * self.cup_height
-        grasp_pos = cup_pos + u_h * grip_offset.unsqueeze(-1)
-        # grasp orientation: hand down, finger travel perpendicular to the axis
+        root_offset = (cfg.grasp_axis_frac - cfg.cup_origin_frac) * self.cup_height
+        grasp_pos = cup_pos + u_h * root_offset.unsqueeze(-1)
+        # grasp orientation: hand down, finger travel perpendicular to the axis.
+        # A top-down grasp is symmetric under a 180-degree yaw flip — fold psi
+        # into [-pi/2, pi/2] so the wrist stays in the reachable half-plane
+        # (random tip directions otherwise put half the episodes into DESCEND/
+        # LOWER timeout configs — milestone-3 gate, 2026-07-18)
         psi = torch.atan2(-u_h[:, 1], -u_h[:, 0])
+        psi = torch.where(psi > math.pi / 2, psi - math.pi, psi)
+        psi = torch.where(psi < -math.pi / 2, psi + math.pi, psi)
         half = 0.5 * psi
         live_quat = torch.stack(
             [torch.zeros_like(half), torch.cos(half), torch.sin(half), torch.zeros_like(half)], dim=-1
@@ -150,11 +175,16 @@ class RightingController:
         before_close = self.state <= CLOSE
         quat = torch.where(before_close.unsqueeze(-1), live_quat, self.grasp_quat)
 
-        # ROTATE: step the wrist angle about the frozen horizontal axis
-        rotating = self.state == ROTATE
+        # ROTATE/SQUARE: step the wrist angle about the frozen horizontal axis
+        rotating = (self.state == ROTATE) | (self.state == SQUARE)
+        max_angle = torch.where(
+            self.state >= SQUARE,
+            torch.full_like(self.angle, math.radians(cfg.rotate_full_deg)),
+            torch.full_like(self.angle, math.radians(cfg.rotate_deg)),
+        )
         self.angle = torch.where(
             rotating,
-            (self.angle + math.radians(cfg.rotate_rate_dps) * self.dt).clamp(max=math.radians(cfg.rotate_deg)),
+            torch.minimum(self.angle + math.radians(cfg.rotate_rate_dps) * self.dt, max_angle),
             self.angle,
         )
         rot_quat = quat_mul(quat_from_angle_axis(self.angle, self.rot_axis), self.grasp_quat)
@@ -165,6 +195,7 @@ class RightingController:
         lower_z = cfg.table_z + cfg.lower_clearance + grip_offset
         lower_pos = self.lift_target.clone()
         lower_pos[:, 2] = lower_z
+        square_pos = lower_pos - z_hat * cfg.square_dip_m
         retreat_pos = lower_pos + z_hat * cfg.retreat_dist
 
         target = torch.where(
@@ -176,8 +207,11 @@ class RightingController:
                     torch.where(
                         ((self.state == LIFT) | (self.state == ROTATE)).unsqueeze(-1), self.lift_target,
                         torch.where(
-                            ((self.state == LOWER) | (self.state == RELEASE)).unsqueeze(-1), lower_pos,
-                            retreat_pos,
+                            (self.state == SQUARE).unsqueeze(-1), square_pos,
+                            torch.where(
+                                ((self.state == LOWER) | (self.state == RELEASE)).unsqueeze(-1), lower_pos,
+                                retreat_pos,
+                            ),
                         ),
                     ),
                 ),
@@ -185,7 +219,7 @@ class RightingController:
         )
 
         gripper = torch.where(
-            (self.state >= CLOSE) & (self.state <= LOWER),
+            (self.state >= CLOSE) & (self.state <= SQUARE),
             torch.full_like(self.wait, GRIPPER_CLOSE),
             torch.full_like(self.wait, GRIPPER_OPEN),
         )
@@ -195,6 +229,7 @@ class RightingController:
         arrived = torch.linalg.norm(ee_pos - target, dim=-1) < cfg.position_threshold
         timed_out = self.wait > cfg.timeout_s
         angle_done = self.angle >= math.radians(cfg.rotate_deg) - 1e-6
+        angle_full = self.angle >= math.radians(cfg.rotate_full_deg) - 1e-6
 
         advance = torch.zeros_like(arrived)
         advance |= (self.state == HOME) & (self.wait >= cfg.home_s)
@@ -204,6 +239,7 @@ class RightingController:
         advance |= (self.state == LIFT) & arrived & (self.wait >= cfg.dwell_s)
         advance |= (self.state == ROTATE) & angle_done & (self.wait >= cfg.dwell_s)
         advance |= (self.state == LOWER) & arrived & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == SQUARE) & angle_full & (self.wait >= cfg.square_s)
         advance |= (self.state == RELEASE) & (self.wait >= cfg.release_s)
         hit_timeout = timed_out & (self.state != RETREAT) & ~advance
         self.timeouts += hit_timeout.long()

@@ -125,13 +125,13 @@ def main():
         np.savez(out / fname, **arrs)
         lines.append(json.dumps({
             "episode_index": i, "file": fname, "length": T, "success": success,
-            "task": "fixture", "stale_frame_frac": {CAM: stale},
+            "task": "pick up the cup (fixture)", "stale_frame_frac": {CAM: stale},
             "params": {"fixture_kind": kind, "failure_mode": "none"},
         }))
 
     (out / "episodes.jsonl").write_text("\n".join(lines) + "\n")
     (out / "meta.json").write_text(json.dumps({
-        "schema_version": 1, "fps": 50, "task": "fixture", "cameras": [CAM],
+        "schema_version": 1, "fps": 50, "task": "pick up the cup (fixture)", "cameras": [CAM],
         "image_hw": [H, W], "state_dim": 16, "action_dim": 8, "record_depth": False,
     }))
     print(f"FIXTURE_OK: {len(defects)} episodes -> {out}")

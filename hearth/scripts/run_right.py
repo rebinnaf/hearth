@@ -22,6 +22,7 @@ parser.add_argument("--episodes", type=int, default=5)
 parser.add_argument("--fixed", action="store_true", help="disable spawn randomization (canonical gate)")
 parser.add_argument("--record", type=str, default=None, help="record pipeline intermediates into this folder")
 parser.add_argument("--rest_z", type=float, default=0.0, help="upright rest z of the cup root (0 = base-origin registry cups; ~0.03 canonical center-origin mug)")
+parser.add_argument("--origin_frac", type=float, default=0.0, help="asset root position along the cup axis (0 = base-origin registry cups; 0.5 = canonical center-origin mug)")
 parser.add_argument("--cam_res", type=int, default=0)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -106,7 +107,7 @@ def main():
     num_envs = env.unwrapped.num_envs
     step_dt = env_cfg.sim.dt * env_cfg.decimation
 
-    controller = RightingController(RightCfg(), num_envs, step_dt, device)
+    controller = RightingController(RightCfg(cup_origin_frac=args_cli.origin_frac), num_envs, step_dt, device)
     tracker = RightingSuccessTracker(RightingSuccessCfg(), num_envs, device)
     tracker.rest_z[:] = args_cli.rest_z
     finger_joint_ids, _ = scene["robot"].find_joints("panda_finger.*")
@@ -144,6 +145,7 @@ def main():
     results = []
     episode_params: dict[int, dict] = {}
     timeout_episodes = 0
+    last_up_z = torch.ones(num_envs, device=device)  # pre-reset tilt (done-handler reads post-reset state)
     actions = torch.zeros((num_envs, 8), device=device)
     actions[:, 3] = 1.0
     actions[:, 7] = 1.0
@@ -161,7 +163,7 @@ def main():
                     results.append(ok)
                     had_timeout = int(controller.timeouts[i]) > 0
                     timeout_episodes += int(had_timeout)
-                    up_z = float(RightingSuccessTracker.up_z(cup_quat_all[i:i + 1])[0])
+                    up_z = float(last_up_z[i])
                     end_tilt = float(torch.rad2deg(torch.arccos(torch.tensor(max(min(up_z, 1.0), -1.0)))))
                     print(f"episode {len(results):3d} | env {i} | {'SUCCESS' if ok else 'FAIL'} | "
                           f"end tilt {end_tilt:.0f} deg{' (state timeouts!)' if had_timeout else ''}", flush=True)
@@ -189,6 +191,7 @@ def main():
                     episode_params[i] = collect_params(env, i, controller)
 
             tracker.update(cup_pos, cup_quat_all, ee_pos)
+            last_up_z = RightingSuccessTracker.up_z(cup_quat_all).clone()
 
             if recorder is not None:
                 ee_quat = scene["ee_frame"].data.target_quat_w[..., 0, :]
