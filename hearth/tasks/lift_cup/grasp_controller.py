@@ -61,7 +61,10 @@ class GraspCfg:
     side_azimuth_range: tuple[float, float] = (-1.2, 1.2)  # rad, about +x (away from robot)
     # approach-speed jitter: per-episode cap on how far the commanded target may
     # lead the TCP during PRE_GRASP/DESCEND. (1.0, 1.0) disables the cap entirely.
-    approach_speed_mps: float = 1.2
+    # Base must sit ABOVE the arm's natural peak (~1.8 m/s observed EE speed):
+    # 1.2 slowed every episode into timeout territory (mixed60 run, 2026-07-18);
+    # 2.0 makes scale>1 a near-no-op and scale<1 a moderate slowdown.
+    approach_speed_mps: float = 2.0
     speed_scale: tuple[float, float] = (1.0, 1.0)
     pause_prob: float = 0.0  # chance of one extra dwell at PRE_GRASP or DESCEND arrival
     pause_s: tuple[float, float] = (0.2, 0.8)

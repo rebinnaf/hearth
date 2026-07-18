@@ -39,11 +39,19 @@ from hearth.data.audit_common import (
 from hearth.data.outcome import classify_episode
 
 
-def check_alignment(state: np.ndarray, action: np.ndarray, cfg: AuditCfg) -> tuple[list[dict], list[str]]:
+def check_alignment(
+    state: np.ndarray, action: np.ndarray, cfg: AuditCfg,
+    controller_state: np.ndarray | None = None,
+) -> tuple[list[dict], list[str]]:
     """Both causal witnesses from check_alignment.py, as flags instead of asserts.
 
     Returns (flags, skipped_witnesses). A witness that has no signal in this
     episode (no close command / arm never left HOME) is skipped, not failed.
+
+    HOME-window detection: when the recording carries controller_state extras,
+    the window is exact (state == 0). The jump-detection fallback MISREADS
+    speed-jittered episodes (the capped first command never jumps > 2 cm),
+    which false-rejected 40/60 episodes in the first mixed run (2026-07-18).
     """
     flags, skipped = [], []
 
@@ -70,12 +78,17 @@ def check_alignment(state: np.ndarray, action: np.ndarray, cfg: AuditCfg) -> tup
     # witness 2: HOME echo — action target == same-step EE pose to float
     # precision while in HOME; the ~1 cm/step HOME drift makes +-1-step
     # shifts show up as ~1 cm of mismatch
-    tgt_jump = np.linalg.norm(np.diff(action[:, ACT_POS_SLICE], axis=0), axis=1)
-    jumps = np.flatnonzero(tgt_jump > 0.02)
-    if len(jumps) == 0 or jumps[0] + 1 < 4:  # never left HOME, or too few HOME steps
+    if controller_state is not None:
+        home_steps = np.flatnonzero(controller_state == 0)
+        t1 = int(home_steps[-1]) + 1 if len(home_steps) else 0
+        jumps = [0] if t1 >= 4 else []
+    else:
+        tgt_jump = np.linalg.norm(np.diff(action[:, ACT_POS_SLICE], axis=0), axis=1)
+        jumps = np.flatnonzero(tgt_jump > 0.02)
+        t1 = int(jumps[0]) + 1 if len(jumps) else 0
+    if len(jumps) == 0 or t1 < 4:  # never left HOME, or too few HOME steps
         skipped.append("home_echo")
     else:
-        t1 = int(jumps[0]) + 1
         home = slice(1, t1 - 1)
         ee = state[:, 9:12]
         err0 = np.linalg.norm(action[home, ACT_POS_SLICE] - ee[home], axis=1).mean()
@@ -147,7 +160,8 @@ def main():
             flags.append(flag("length_mismatch", f"{len(state)} frames vs jsonl length {em['length']}"))
         if clean:
             flags += check_teleport(state, cfg, observed)
-            al_flags, al_skipped = check_alignment(state, action, cfg)
+            cs = data["controller_state"] if "controller_state" in data else None
+            al_flags, al_skipped = check_alignment(state, action, cfg, controller_state=cs)
             flags += al_flags
             for w in al_skipped:
                 witness_skips[w] += 1

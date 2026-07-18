@@ -178,10 +178,7 @@ def main():
     if skipped:
         (out / "skipped_episodes.json").write_text(json.dumps(skipped))
 
-    dataset.finalize()
-    pd.DataFrame(params_rows).to_parquet(out / "params.parquet", index=False)
-
-    if verdicts:
+    def write_audit_report():
         # ship the stage-1 audit with the dataset: per-episode records under
         # their new indices + what got dropped on the way in. A later stage-2
         # run (audit_dataset.py) overwrites this with its own report.
@@ -205,6 +202,26 @@ def main():
         print(f"AUDIT_REPORT: {n_skip}/{len(episodes)} source episodes dropped "
               f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)}), "
               f"{len(relabeled)} relabeled", flush=True)
+
+    if not params_rows:
+        # every episode in this slice was rejected/skipped — leave a marker and
+        # exit cleanly (finalize/verification on an empty dataset falls back to
+        # hub lookups and crashes; convert_parallel drops empty shards but still
+        # merges this shard's rejection accounting from its audit report)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "EMPTY_SHARD").write_text(json.dumps(
+            {"audit_reject": audit_rejected, "label_reject": label_rejected, "errors": skipped}))
+        if verdicts:
+            write_audit_report()
+        print(f"EMPTY_SHARD_OK: 0 of {len(episodes)} episodes survived "
+              f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)})", flush=True)
+        return
+
+    dataset.finalize()
+    pd.DataFrame(params_rows).to_parquet(out / "params.parquet", index=False)
+
+    if verdicts:
+        write_audit_report()
 
     # verification pass, exactly as a consumer would load it
     loaded = LeRobotDataset(repo_id=args.repo_id, root=out)

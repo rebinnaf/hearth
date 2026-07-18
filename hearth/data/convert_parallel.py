@@ -91,18 +91,27 @@ def main():
     t_convert = time.monotonic() - t0
     print(f"shards done in {t_convert:.0f}s = {3600 * n_eps / t_convert:.0f} eps/hr", flush=True)
 
+    # empty shards (all episodes audit-rejected) carry no dataset — exclude
+    # them from aggregation; their rejection accounting still merges via their
+    # audit reports below
+    full = [(w, s) for w, s in enumerate(shards) if not (s / "EMPTY_SHARD").exists()]
+    if len(full) < len(shards):
+        print(f"NOTE: {len(shards) - len(full)} empty shard(s) excluded from aggregation", flush=True)
+    if not full:
+        raise SystemExit("all shards empty — nothing to aggregate (check the audit rejection rate)")
+
     # merge through the official API, then rebuild the sidecar in shard order
     # (aggregate renumbers episodes sequentially in repo_ids order = our order)
     from lerobot.datasets.aggregate import aggregate_datasets
 
     aggregate_datasets(
-        repo_ids=[f"{args.repo_id}-shard{w}" for w in range(len(shards))],
+        repo_ids=[f"{args.repo_id}-shard{w}" for w, _ in full],
         aggr_repo_id=args.repo_id,
-        roots=shards,
+        roots=[s for _, s in full],
         aggr_root=out,
     )
     params = pd.concat(
-        [pd.read_parquet(s / "params.parquet") for s in shards], ignore_index=True
+        [pd.read_parquet(s / "params.parquet") for _, s in full], ignore_index=True
     )
     params["episode_index"] = range(len(params))
     params.to_parquet(out / "params.parquet", index=False)
