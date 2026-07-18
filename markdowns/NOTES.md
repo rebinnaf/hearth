@@ -245,3 +245,22 @@ Studied USD basics, Isaac Lab architecture, FK/IK, LeRobot format; verified via 
 - Local machine: macOS (no NVIDIA GPU) → all sim work runs on a cloud RTX instance; local is for coding (Remote-SSH), notes, viewing streamed output.
 - Project named `hearth`, git repo created locally.
 - TODO: create cloud GPU account (RunPod or Lambda), create private GitHub remote, push.
+
+## 2026-07-18 overnight autonomous session — plan-1A step 9 + plan-A2 (Claude)
+
+Gates: top-down regression **20/20**; side grasp 0% → **85%** (two fixes: pure-horizontal approach at body height unreachable → 40° front-hemisphere pitch; `side_grasp_z` 0.045 → 0.010 — **SM_Mug_A2 root = mug CENTER**, fingers closed above the rim; caught via frame-strip debug of recorded npz). Mixed 60-ep run v1 27%/68% audit-rejection → v2 **53% overall, top-down clean 25/26, 0% audit rejection, 310 eps/hr** end-to-end with `--audit require`.
+
+Debug trail (each cost real time, don't re-learn):
+- `apt-get update` FIRST on fresh instances — stale lists 404 on the graphics libs.
+- Plain gate runs need `--enable_cameras` (only `--video/--record` auto-set it).
+- **HOME-echo audit witness false-rejected 40/60 speed-jittered episodes** — capped first command never "jumps" >2 cm; witness now uses recorded `controller_state` extras for the exact HOME window.
+- `approach_speed_mps` must exceed the arm's natural ~1.8 m/s peak (1.2 slow-motioned everything into timeouts); side episodes also get a 0.85 speed-scale floor (slow+side starved the 8 s budget — 3/10 vs 3/5 clean success).
+- All-rejected converter shards: empty LeRobot dataset → verification load falls back to HuggingFace Hub → crash. `EMPTY_SHARD` marker + parallel-converter exclusion.
+- NFS `shutil.rmtree` races with `.nfs` silly-renames → `ignore_errors=True`.
+- **`simulation_app.close()` hangs headless** (py-spy: spins in the on-stop render handler) — this masqueraded as "gauntlet_sim hangs" for three debugging rounds; every run had actually FINISHED and written its results. Fix: `os._exit(0)` after work. Keep `timeout` wrappers on all Isaac invocations.
+- GroundPlaneCfg references a remote S3 USD — use a local cuboid slab in ad-hoc scenes.
+- Side-lying cups ROLL at 3–7 cm/s (plan-1's "characteristic failure") — sim gauntlet rejects only explosive physics (>0.5 m/s), records `side_settled`.
+
+Cup registry: **300 pass / 322 sampled (93%), 49 MB, ~22 s/cup** (CoACD t=0.12 light-MCTS ≈ 10 s + retry for concave). Pilot found: concave hulls bloat volume (adaptive re-decompose), handleless cups need the rim-width cap. Sim gauntlet: first 80/80 pass upright PERFECT (0 drift/tilt) — **usd-core-authored physics needs no Kit fallback**. Objaverse: 15 CC-BY mugs (licenses recorded) in `assets/cups_eval`, 54 MB fetched, cache cleared.
+
+5k-set audit: **139/5000 (2.78%) label flags** = the documented early-release caveat, found independently by the audit. Writeup number.

@@ -53,7 +53,19 @@ SIDE_VEL_SETTLED = 0.05  # informational: fully at rest below this
 
 @configclass
 class GauntletSceneCfg(InteractiveSceneCfg):
-    ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
+    # local cuboid slab, NOT GroundPlaneCfg: the default ground references a
+    # remote S3 USD, and a stale omniverse-cache lock (left by any killed Kit
+    # process) makes every later process busy-wait on the fetch forever —
+    # the 100% CPU / 0% GPU hang signature (2026-07-18)
+    ground = AssetBaseCfg(
+        prim_path="/World/ground",
+        spawn=sim_utils.CuboidCfg(
+            size=(10.0, 10.0, 0.1),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True),
+        ),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -0.05)),
+    )
 
 
 def up_z(quat: torch.Tensor) -> torch.Tensor:
@@ -145,4 +157,9 @@ def main():
 
 if __name__ == "__main__":
     main()
-    simulation_app.close()
+    # simulation_app.close() hangs headless (spins in the on-stop render
+    # handler — py-spy verified 2026-07-18); results are already on disk,
+    # so skip Kit shutdown entirely
+    import os
+
+    os._exit(0)
