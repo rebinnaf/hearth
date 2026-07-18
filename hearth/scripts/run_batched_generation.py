@@ -48,6 +48,8 @@ def main():
                         help="delete a batch's npz dir after its conversion verifies")
     parser.add_argument("--batch_timeout_s", type=int, default=7200,
                         help="hard cap per batch recording (Kit shutdown hangs are a known failure mode)")
+    parser.add_argument("--start_batch", type=int, default=0,
+                        help="resume from this batch index (earlier batch dirs are left alone)")
     args, passthrough = parser.parse_known_args()
     passthrough = [a for a in passthrough if a != "--"]  # allow a conventional separator
 
@@ -60,7 +62,7 @@ def main():
 
     converter = None  # at most one concurrent conversion (CPU) behind the recorder (GPU)
     report = []
-    for k in range(n_batches):
+    for k in range(args.start_batch, n_batches):
         batch_dir = root / f"batch-{k:03d}"
         n_eps = min(args.batch_size, args.episodes - k * args.batch_size)
         env = os.environ.copy()
