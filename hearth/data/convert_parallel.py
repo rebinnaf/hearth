@@ -150,7 +150,9 @@ def main():
         flush=True,
     )
     if not args.keep_shards:
-        shutil.rmtree(shard_root)
+        # NFS: in-flight .nfs silly-rename files can make rmtree race with
+        # itself ("Directory not empty" after a successful aggregation)
+        shutil.rmtree(shard_root, ignore_errors=True)
     print("CONVERT_PARALLEL_OK", flush=True)
 
 

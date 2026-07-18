@@ -68,6 +68,10 @@ class GraspCfg:
     speed_scale: tuple[float, float] = (1.0, 1.0)
     pause_prob: float = 0.0  # chance of one extra dwell at PRE_GRASP or DESCEND arrival
     pause_s: tuple[float, float] = (0.2, 0.8)
+    # side paths are longer; slow scales starved the 8 s episode budget (mixed60b:
+    # side clean-episode success 3/10 at scale<0.9 vs 3/5 above). Timeout-artifact
+    # failures aren't interesting data — floor the side-episode speed scale.
+    side_speed_floor: float = 0.85
 
     # --- deliberate failure injection (week 4; labs want failure data) ---
     # fraction of episodes that get an injected failure, split evenly across
@@ -175,6 +179,7 @@ class GraspController:
             self.step_cap[env_ids] = torch.inf
         else:
             scale = lo + (hi - lo) * torch.rand(n, device=self.device)
+            scale = torch.where(side, scale.clamp(min=cfg.side_speed_floor), scale)
             self.speed_scale_val[env_ids] = scale
             self.step_cap[env_ids] = scale * cfg.approach_speed_mps * self.dt
 
