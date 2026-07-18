@@ -1,5 +1,8 @@
 # datasets & recordings (synced manually, never committed)
 datasets/
+# procedural cup registry (regenerable via gen_cups.py; synced to NFS assets/)
+assets/cups/
+assets/cups_eval/
 videos/*
 !videos/.gitkeep
 

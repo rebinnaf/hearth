@@ -10,6 +10,7 @@ generation: the pose is used by the expert only and never stored in the
 dataset's observations). Actions are IK-Abs: (pos xyz, quat wxyz, gripper).
 """
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -47,7 +48,17 @@ class GraspCfg:
     # --- trajectory diversity (plan-1A step 7): one scripted style = policies
     # that overfit to one motion. All default OFF (regression-identical). ---
     side_grasp_frac: float = 0.0  # fraction of episodes grasping the body from the side
-    side_grasp_z: float = 0.03  # side grasp: TCP z target above cup root (mid-body)
+    # NOTE origin convention: SM_Mug_A2's root is the mug CENTER (rest z ~0.023
+    # at our scales), so "upper body" is only ~1 cm above root. 0.045 closed on
+    # air above the rim (2026-07-18 frame-strip debug). Procedural registry
+    # cups have base-origin — right_cup's controller handles those separately.
+    side_grasp_z: float = 0.010  # side grasp: TCP z target above cup root (upper body)
+    # pure-horizontal approach at body height timed out in PRE_GRASP/DESCEND on
+    # 16/20 gate episodes (wrist at table height, unreachable azimuths). Angled
+    # approach from the reachable front hemisphere fixes both: the stand-off
+    # backs off along -dir which now points up-and-back.
+    side_pitch_deg: float = 40.0  # downward tilt of the approach from horizontal
+    side_azimuth_range: tuple[float, float] = (-1.2, 1.2)  # rad, about +x (away from robot)
     # approach-speed jitter: per-episode cap on how far the commanded target may
     # lead the TCP during PRE_GRASP/DESCEND. (1.0, 1.0) disables the cap entirely.
     approach_speed_mps: float = 1.2
@@ -131,21 +142,26 @@ class GraspController:
         n = len(env_ids)
 
         side = torch.rand(n, device=self.device) < cfg.side_grasp_frac
-        azim = 2 * torch.pi * torch.rand(n, device=self.device)
+        azim = torch.empty(n, device=self.device).uniform_(*cfg.side_azimuth_range)
         self.strategy[env_ids] = side.long()
         self.approach_azim[env_ids] = torch.where(side, azim, torch.zeros_like(azim))
         # approach direction points TOWARD the cup: top-down = straight down,
-        # side = horizontal at the sampled azimuth
-        side_dir = torch.stack([torch.cos(azim), torch.sin(azim), torch.zeros_like(azim)], dim=-1)
+        # side = front-hemisphere azimuth tilted side_pitch_deg below horizontal
+        pitch = math.radians(cfg.side_pitch_deg)
+        cp, sp = math.cos(pitch), math.sin(pitch)
+        side_dir = torch.stack(
+            [cp * torch.cos(azim), cp * torch.sin(azim), torch.full_like(azim, -sp)], dim=-1
+        )
         down_dir = torch.tensor([0.0, 0.0, -1.0], device=self.device).expand(n, 3)
         self.approach_dir[env_ids] = torch.where(side.unsqueeze(-1), side_dir, down_dir)
         # side grasp orientation: hand z along the approach direction, finger
-        # travel kept horizontal — q = qz(azim) * qy(90 deg); wxyz Hamilton product
-        # of (w1,0,0,z1) * (w2,0,y2,0) = (w1w2, -z1y2, w1y2, z1w2)
+        # travel kept horizontal — q = qz(azim) * qy(90deg + pitch); Hamilton
+        # product of (w1,0,0,z1) * (w2,0,y2,0) = (w1w2, -z1y2, w1y2, z1w2)
         half = azim / 2
         w1, z1 = torch.cos(half), torch.sin(half)
-        c = torch.full_like(w1, 0.7071067811865476)  # cos/sin of 45 deg
-        side_quat = torch.stack([w1 * c, -z1 * c, w1 * c, z1 * c], dim=-1)
+        b = 0.5 * (math.pi / 2 + pitch)
+        cb, sb = math.cos(b), math.sin(b)
+        side_quat = torch.stack([w1 * cb, -z1 * sb, w1 * sb, z1 * cb], dim=-1)
         self.grasp_quat[env_ids] = torch.where(
             side.unsqueeze(-1), side_quat, self.down_quat.expand(n, 4)
         )
