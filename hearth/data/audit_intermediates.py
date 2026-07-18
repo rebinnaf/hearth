@@ -36,7 +36,7 @@ from hearth.data.audit_common import (
     make_report,
     write_report,
 )
-from hearth.data.outcome import classify_episode
+from hearth.data.outcome import classify_episode, classify_righting_episode
 
 
 def check_alignment(
@@ -136,9 +136,9 @@ def main():
     src = Path(args.src)
     meta = json.loads((src / "meta.json").read_text())
     cams = meta.get("cameras", [])
-    # the outcome classifier implements the GRASP taxonomy; on other tasks
-    # (righting deliberately releases the cup) its cross-check misfires
+    # each task family has its own outcome taxonomy for the label cross-check
     grasp_task = "pick" in meta.get("task", "")
+    righting_task = "right" in meta.get("task", "")
     eps_meta = [json.loads(line) for line in (src / "episodes.jsonl").read_text().splitlines() if line.strip()]
     if args.episodes is not None:
         eps_meta = eps_meta[: args.episodes]
@@ -180,7 +180,8 @@ def main():
         # privileged label cross-check — only when cup-pose extras are recorded
         # AND the task matches the classifier's taxonomy
         outcome = None
-        if clean and grasp_task and "cup_pos" in data and "cup_quat" in data:
+        has_pose = "cup_pos" in data and "cup_quat" in data
+        if clean and grasp_task and has_pose:
             n_outcome_checked += 1
             outcome, ev = classify_episode(
                 state, action, data["cup_pos"].astype(np.float64),
@@ -190,6 +191,17 @@ def main():
                 flags.append(flag("label_mismatch", f"labeled success but outcome={outcome} ({ev})"))
             elif success is False and ev["held_at_end"]:
                 flags.append(flag("label_mismatch", "labeled failure but cup held at end"))
+        elif clean and righting_task and has_pose and "controller_state" in data:
+            n_outcome_checked += 1
+            outcome, ev = classify_righting_episode(
+                state, action, data["cup_pos"].astype(np.float64),
+                data["cup_quat"].astype(np.float64), data["controller_state"],
+                success_latch=bool(success),
+            )
+            if success is True and outcome != "righted":
+                flags.append(flag("label_mismatch", f"labeled success but outcome={outcome} ({ev})"))
+            elif success is False and outcome == "righted" and ev["end_tilt_deg"] < 10.0:
+                flags.append(flag("label_mismatch", "labeled failure but cup ends righted"))
         elif clean and grasp_task and success is not None:
             flags += check_labels(state, action, success, cfg)  # also grasp-taxonomy-specific
 
@@ -201,10 +213,10 @@ def main():
 
     if n_outcome_checked:
         checks_run.append("I5_outcome_labels")
-    elif not grasp_task:
-        checks_skipped.append({"check": "I5_outcome_labels", "reason": f"task {meta.get('task')!r} outside the grasp taxonomy"})
+    elif not (grasp_task or righting_task):
+        checks_skipped.append({"check": "I5_outcome_labels", "reason": f"task {meta.get('task')!r} has no outcome taxonomy"})
     else:
-        checks_skipped.append({"check": "I5_outcome_labels", "reason": "no cup-pose extras in npz (pre-step-6 recording)"})
+        checks_skipped.append({"check": "I5_outcome_labels", "reason": "no cup-pose/controller-state extras in npz"})
     observed["outcome_checked"] = n_outcome_checked
     observed["witness_skips"] = witness_skips
 

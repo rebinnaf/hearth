@@ -43,6 +43,7 @@ import torch
 
 import hearth.tasks  # noqa: F401
 from hearth.assets_gen.registry import cup_params_by_usd
+from hearth.data.outcome import classify_righting_episode
 from hearth.data.recorder import EpisodeRecorder
 from hearth.tasks.lift_cup.events import param_store
 from hearth.tasks.right_cup.right_cup_env_cfg import CUPS_DIR
@@ -143,6 +144,7 @@ def main():
     controller.reset_idx(torch.arange(num_envs, device=device))
 
     results = []
+    episode_results_params: list[dict] = []  # params snapshot per finished episode, in results order
     episode_params: dict[int, dict] = {}
     timeout_episodes = 0
     last_up_z = torch.ones(num_envs, device=device)  # pre-reset tilt (done-handler reads post-reset state)
@@ -161,12 +163,22 @@ def main():
                 for i in done_ids.tolist():
                     ok = bool(tracker.succeeded[i])
                     results.append(ok)
+                    episode_results_params.append(dict(episode_params.get(i, {})))
                     had_timeout = int(controller.timeouts[i]) > 0
                     timeout_episodes += int(had_timeout)
                     up_z = float(last_up_z[i])
                     end_tilt = float(torch.rad2deg(torch.arccos(torch.tensor(max(min(up_z, 1.0), -1.0)))))
                     print(f"episode {len(results):3d} | env {i} | {'SUCCESS' if ok else 'FAIL'} | "
                           f"end tilt {end_tilt:.0f} deg{' (state timeouts!)' if had_timeout else ''}", flush=True)
+                    if recorder is not None:
+                        arrs = recorder.buffers(i)
+                        if "cup_pos" in arrs:
+                            outcome, ev = classify_righting_episode(
+                                arrs["state"], arrs["action"], arrs["cup_pos"], arrs["cup_quat"],
+                                arrs["controller_state"], success_latch=ok, timed_out=had_timeout,
+                            )
+                            episode_params.setdefault(i, {})["outcome"] = outcome
+                            episode_params[i]["outcome_evidence"] = ev
                     record = {"episode": len(results), "env": i, "success": ok, "end_tilt_deg": round(end_tilt, 1)}
                     record.update(episode_params.get(i, {}))
                     print("PARAMS " + json.dumps(record), flush=True)
@@ -207,6 +219,16 @@ def main():
     print(f"\nRESULT: {sum(results)}/{n} successes ({sum(results) / n:.0%}) | episodes with timeouts: {timeout_episodes}", flush=True)
     stalls = {STATE_NAMES[i]: int(c) for i, c in enumerate(controller.timeouts_by_state) if c > 0}
     print(f"timeouts by state: {stalls or 'none'}", flush=True)
+    # handled vs handleless success split (plan-1 A2: "their success rates will
+    # differ and customers will ask") — needs registry cup params
+    by_handle: dict[str, list[bool]] = {}
+    for k, ok in enumerate(results):
+        cp = episode_results_params[k] if k < len(episode_results_params) else {}
+        hh = cp.get("cup_params", {}).get("has_handle")
+        if hh is not None:
+            by_handle.setdefault("handled" if hh else "handleless", []).append(ok)
+    for grp, rs in sorted(by_handle.items()):
+        print(f"  {grp}: {sum(rs)}/{len(rs)} ({sum(rs) / len(rs):.0%})", flush=True)
     if recorder is not None:
         recorder.close()
     env.close()

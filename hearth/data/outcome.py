@@ -95,3 +95,90 @@ def classify_episode(
     if timed_out:
         return "stall_timeout", evidence
     return "unknown", evidence
+
+
+# --- righting taxonomy (plan-A2, task "right the tipped cup") ---
+
+RIGHTING_OUTCOMES = (
+    "righted",
+    "placed_but_toppled",  # was upright after release, ends tilted
+    "slip_during_rotation",  # cup fell out of the grip in ROTATE/LOWER/SQUARE
+    "rolled_away",  # cup rolled/displaced without ever being lifted
+    "miss",  # fingers closed on air, cup barely moved
+    "stall_timeout",
+    "unknown",
+)
+
+# righting controller states (mirrors righting_controller.py; kept as ints so
+# this module stays importable without the tasks package)
+_R_CLOSE, _R_LIFT, _R_ROTATE, _R_SQUARE, _R_RELEASE = 3, 4, 5, 7, 8
+
+
+@dataclass
+class RightingOutcomeCfg:
+    upright_deg: float = 10.0  # matches RightingSuccessCfg.max_tilt_deg
+    toppled_deg: float = 45.0  # beyond this at the end = fell over
+    lift_confirm: float = 0.04  # cup rose at least this during the maneuver
+    roll_dist_m: float = 0.08  # xy displacement without lift = rolled away
+    pinch_gap_m: float = 0.008
+    baseline_steps: int = 5
+
+
+def _tilt_series_deg(cup_quat: np.ndarray) -> np.ndarray:
+    up_z = 1.0 - 2.0 * (cup_quat[:, 1] ** 2 + cup_quat[:, 2] ** 2)
+    return np.degrees(np.arccos(np.clip(up_z, -1.0, 1.0)))
+
+
+def classify_righting_episode(
+    state: np.ndarray,  # (T, 16)
+    action: np.ndarray,  # (T, 8)
+    cup_pos: np.ndarray,  # (T, 3)
+    cup_quat: np.ndarray,  # (T, 4) wxyz
+    controller_state: np.ndarray,  # (T,) righting state machine ints
+    success_latch: bool,
+    timed_out: bool = False,
+    cfg: RightingOutcomeCfg | None = None,
+) -> tuple[str, dict]:
+    """Observed outcome for a righting episode. The cup starts SIDE-LYING
+    (tilt ~90 deg); 'height' baselines against the side-lying rest pose."""
+    cfg = cfg or RightingOutcomeCfg()
+    b = cfg.baseline_steps
+    tilt = _tilt_series_deg(cup_quat)
+    height = cup_pos[:, 2] - float(cup_pos[:b, 2].mean())
+    displaced = float(np.linalg.norm(cup_pos[-1, :2] - cup_pos[:b, :2].mean(axis=0)))
+    gap = state[:, FINGERS].sum(axis=1)
+    closed_cmd = action[:, ACT_GRIP] < 0
+    pinched = bool(np.any(closed_cmd & (gap < cfg.pinch_gap_m)))
+    lifted = bool(height.max() >= cfg.lift_confirm)
+    # was the cup upright at any point after the gripper reopened (post-release)?
+    post_release = controller_state >= _R_RELEASE
+    upright_after_release = bool(np.any(post_release & (tilt < cfg.upright_deg)))
+    # did the cup fall while still meant to be in-hand (ROTATE..SQUARE)?
+    in_hand = (controller_state >= _R_ROTATE) & (controller_state <= _R_SQUARE)
+    dropped_in_hand = bool(
+        lifted and np.any(in_hand) and (height[in_hand].min() < cfg.lift_confirm / 2)
+    )
+
+    evidence = {
+        "end_tilt_deg": round(float(tilt[-1]), 1),
+        "min_tilt_deg": round(float(tilt.min()), 1),
+        "max_height_m": round(float(height.max()), 4),
+        "displaced_m": round(displaced, 4),
+        "pinched": pinched,
+        "upright_after_release": upright_after_release,
+        "dropped_in_hand": dropped_in_hand,
+    }
+
+    if success_latch or (tilt[-1] < cfg.upright_deg and upright_after_release):
+        return "righted", evidence
+    if upright_after_release and tilt[-1] >= cfg.toppled_deg:
+        return "placed_but_toppled", evidence
+    if dropped_in_hand:
+        return "slip_during_rotation", evidence
+    if not lifted and displaced >= cfg.roll_dist_m:
+        return "rolled_away", evidence
+    if not lifted and pinched:
+        return "miss", evidence
+    if timed_out:
+        return "stall_timeout", evidence
+    return "unknown", evidence
