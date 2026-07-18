@@ -46,7 +46,10 @@ def main():
     parser.add_argument("--workers", type=int, default=10, help="converter shards per batch")
     parser.add_argument("--delete_intermediates", action="store_true",
                         help="delete a batch's npz dir after its conversion verifies")
+    parser.add_argument("--batch_timeout_s", type=int, default=7200,
+                        help="hard cap per batch recording (Kit shutdown hangs are a known failure mode)")
     args, passthrough = parser.parse_known_args()
+    passthrough = [a for a in passthrough if a != "--"]  # allow a conventional separator
 
     root = Path(args.record_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -63,7 +66,8 @@ def main():
         env = os.environ.copy()
         if hdris:
             env["HEARTH_HDRI"] = Path(hdris[k % len(hdris)]).name
-        cmd = [sys.executable, str(REPO / args.script),
+        cmd = ["timeout", str(args.batch_timeout_s),
+               sys.executable, str(REPO / args.script),
                "--headless", "--enable_cameras",
                "--num_envs", str(args.num_envs), "--episodes", str(n_eps),
                "--record", str(batch_dir)]
@@ -76,9 +80,16 @@ def main():
         print(f"--- batch {k}: {n_eps} eps, HDRI={env.get('HEARTH_HDRI', '-')}", flush=True)
         r = subprocess.run(cmd, env=env)
         if r.returncode != 0:
-            print(f"BATCH {k} RECORDING FAILED (rc {r.returncode}) — stopping; "
-                  f"resume by rerunning (existing batches are kept)", flush=True)
-            break
+            # rc 124 = our timeout; if the manifest is complete the process only
+            # hung at Kit shutdown (known failure mode) — the data is fine
+            manifest = batch_dir / "episodes.jsonl"
+            recorded = sum(1 for _ in manifest.open()) if manifest.exists() else 0
+            if r.returncode == 124 and recorded >= n_eps:
+                print(f"    batch {k}: recording complete ({recorded} eps), reaped at Kit shutdown", flush=True)
+            else:
+                print(f"BATCH {k} RECORDING FAILED (rc {r.returncode}, {recorded}/{n_eps} eps) — stopping; "
+                      f"resume by rerunning (existing batches are kept)", flush=True)
+                break
         # stage-1 audit before conversion (numpy-only, seconds) so the
         # converter's --audit auto path has verdicts to enforce
         subprocess.run([sys.executable, "-m", "hearth.data.audit_intermediates",
