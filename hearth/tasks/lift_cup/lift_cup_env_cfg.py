@@ -251,7 +251,11 @@ class HearthLiftCupEnvCfg(LiftEnvCfg):
             self.events.table_texture = EventTerm(
                 func=hearth_events.randomize_table_texture,
                 mode="reset",
-                params={"texture_paths": _textures},
+                params={
+                    "texture_paths": _textures,
+                    "tablecloth_prob": RAND.tablecloth_prob,
+                    "fabric_prefixes": RAND.fabric_prefixes,
+                },
             )
 
         # --- realism sprint: kitchen HDRI dome (per RUN — global prim) ---

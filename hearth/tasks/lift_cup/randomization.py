@@ -60,3 +60,13 @@ class RandomizationCfg:
     # per-env size + per-episode color (user QA: fixed-size same-color props
     # read as "not much randomization")
     distractor_scale: tuple[float, float] = (0.65, 1.15)
+
+    # --- plan-1A step 8: tablecloth axis ---
+    # with this probability the table gets a fabric material instead of a hard
+    # surface (recorded as `tablecloth`); fabric sets are recognized by prefix
+    tablecloth_prob: float = 0.4
+    fabric_prefixes: tuple[str, ...] = ("Fabric",)
+
+    # --- plan-1A step 10 (declared, NOT wired — camera realism is deferred) ---
+    cam_noise_std: float = 0.0  # additive sensor noise, 8-bit units
+    cam_exposure_ev: tuple[float, float] = (0.0, 0.0)  # per-episode exposure shift

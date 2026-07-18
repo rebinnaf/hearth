@@ -17,6 +17,9 @@ parser.add_argument("--video", type=str, default=None, help="record MP4s of the 
 parser.add_argument("--record", type=str, default=None, help="record episodes as pipeline intermediates into this folder (stage 1 of 2; see hearth/data/)")
 parser.add_argument("--record_depth", action="store_true", help="also record float16 depth into the intermediates")
 parser.add_argument("--fail_frac", type=float, default=0.0, help="fraction of episodes given an injected failure (offset/early-release/shallow, evenly split)")
+parser.add_argument("--side_frac", type=float, default=0.0, help="fraction of episodes using a side grasp (plan-1A trajectory diversity)")
+parser.add_argument("--speed_jitter", action="store_true", help="per-episode approach-speed scale 0.7-1.3")
+parser.add_argument("--pause_prob", type=float, default=0.0, help="chance of one injected pause at PRE_GRASP/DESCEND arrival")
 parser.add_argument("--cam_res", type=int, default=0, help="square camera resolution override (default: CamCfg, 256; 512 for showcase sets)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -105,7 +108,13 @@ def main():
     num_envs = env.unwrapped.num_envs
     step_dt = env_cfg.sim.dt * env_cfg.decimation
 
-    controller = GraspController(GraspCfg(fail_frac=args_cli.fail_frac), num_envs, step_dt, device)
+    grasp_cfg = GraspCfg(
+        fail_frac=args_cli.fail_frac,
+        side_grasp_frac=args_cli.side_frac,
+        speed_scale=(0.7, 1.3) if args_cli.speed_jitter else (1.0, 1.0),
+        pause_prob=args_cli.pause_prob,
+    )
+    controller = GraspController(grasp_cfg, num_envs, step_dt, device)
     tracker = SuccessTracker(SuccessCfg(), num_envs, device)
     finger_joint_ids, _ = scene["robot"].find_joints("panda_finger.*")
     arm_joint_ids, _ = scene["robot"].find_joints("panda_joint.*")
@@ -171,6 +180,7 @@ def main():
     controller.reset_idx(torch.arange(num_envs, device=device))
 
     results: list[bool] = []
+    results_by_strategy: dict[str, list[bool]] = {}
     episode_params: dict[int, dict] = {}
     timeout_episodes = 0
     actions = torch.zeros((num_envs, 8), device=device)
@@ -192,6 +202,8 @@ def main():
                 for i in done_ids.tolist():
                     ok = bool(tracker.succeeded[i])
                     results.append(ok)
+                    strat = episode_params.get(i, {}).get("strategy", "top_down")
+                    results_by_strategy.setdefault(strat, []).append(ok)
                     had_timeout = int(controller.timeouts[i]) > 0
                     timeout_episodes += int(had_timeout)
                     print(
@@ -236,6 +248,7 @@ def main():
                 for i in settled_ids.tolist():
                     episode_params[i] = collect_params(env, i)
                     episode_params[i].update(controller.failure_params(i))
+                    episode_params[i].update(controller.strategy_params(i))
 
             finger_gap = scene["robot"].data.joint_pos[:, finger_joint_ids].sum(dim=-1)
             tracker.update(cup_z_local(), controller.state >= CLOSE, finger_gap)
@@ -256,6 +269,9 @@ def main():
     n = len(results)
     rate = sum(results) / n if n else 0.0
     print(f"\nRESULT: {sum(results)}/{n} successes ({rate:.0%}) | episodes with timeouts: {timeout_episodes}", flush=True)
+    if len(results_by_strategy) > 1:
+        for strat, rs in sorted(results_by_strategy.items()):
+            print(f"  {strat}: {sum(rs)}/{len(rs)} ({sum(rs) / len(rs):.0%})", flush=True)
     state_names = ["HOME", "PRE_GRASP", "DESCEND", "CLOSE", "LIFT", "HOLD"]
     stalls = {state_names[i]: int(c) for i, c in enumerate(controller.timeouts_by_state) if c > 0}
     print(f"timeouts by state: {stalls or 'none'}", flush=True)

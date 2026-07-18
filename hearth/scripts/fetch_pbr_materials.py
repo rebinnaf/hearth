@@ -13,11 +13,14 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-# our proven week-2 set + a few additions in the same families
+# our proven week-2 set + a few additions in the same families.
+# Fabric* sets double as tablecloths (plan-1A step 8): randomize_table_texture
+# draws from them with RandomizationCfg.tablecloth_prob.
 DEFAULT_IDS = [
     "Wood048", "Wood051", "Wood062", "Wood067", "WoodFloor043",
     "PaintedWood005", "Marble012", "Marble006", "Fabric077", "Tiles074",
     "Tiles101", "Granite002",
+    "Fabric030", "Fabric032", "Fabric060",
 ]
 KEEP = ("_Color.jpg", "_NormalGL.jpg", "_Roughness.jpg")
 

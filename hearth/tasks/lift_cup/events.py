@@ -178,7 +178,13 @@ def randomize_cup_color(
         _record(env, record_key, i, [round(c, 3) for c in color])
 
 
-def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]):
+def randomize_table_texture(
+    env,
+    env_ids: torch.Tensor,
+    texture_paths: list[str],
+    tablecloth_prob: float = 0.0,
+    fabric_prefixes: tuple[str, ...] = ("Fabric",),
+):
     """Bind an explicitly chosen (recorded) textured material to each env's table.
 
     Replaces mdp.randomize_visual_texture_material for the same reason as the cup
@@ -188,6 +194,10 @@ def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]
     PBR upgrade (realism sprint): if a `<name>_NormalGL.jpg` / `<name>_Roughness.jpg`
     sits next to a `<name>_Color.jpg` entry (ambientCG naming, fetch_pbr_materials.py),
     the normal and roughness maps are wired into the same OmniPBR shader.
+
+    Tablecloth axis (plan-1A step 8): with `tablecloth_prob` the material is
+    drawn from the fabric subset (basename starts with a fabric prefix) instead
+    of the hard-surface subset; the choice is recorded as `tablecloth`.
     """
     from pxr import Sdf, UsdShade
 
@@ -222,8 +232,15 @@ def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]
         env.hearth_table_materials = materials
 
     materials = env.hearth_table_materials
+    fabric = [
+        k for k, t in enumerate(texture_paths)
+        if t.rsplit("/", 1)[-1].startswith(tuple(fabric_prefixes))
+    ]
+    plain = [k for k in range(len(texture_paths)) if k not in set(fabric)]
     for i in env_ids.tolist():
-        idx = int(torch.randint(len(materials), (1,)))
+        cloth = bool(fabric) and (not plain or float(torch.rand(1)) < tablecloth_prob)
+        pool = fabric if cloth else (plain or fabric)
+        idx = pool[int(torch.randint(len(pool), (1,)))]
         table_prim = stage.GetPrimAtPath(f"/World/envs/env_{i}/Table")
         if not table_prim.IsValid():
             continue
@@ -231,6 +248,7 @@ def randomize_table_texture(env, env_ids: torch.Tensor, texture_paths: list[str]
             materials[idx], bindingStrength=UsdShade.Tokens.strongerThanDescendants
         )
         _record(env, "table_texture", i, texture_paths[idx].rsplit("/", 1)[-1])
+        _record(env, "tablecloth", i, cloth)
 
 
 def set_dome_hdri(env, env_ids: torch.Tensor, hdri_dir: str, intensity: float = 1.0):
@@ -362,3 +380,9 @@ def randomize_distractors(
                 "pos_xy": [round(float(x[k]), 4), round(float(y[k]), 4)],
                 "yaw_rad": round(float(yaw[k]), 4),
             })
+
+    # explicit count/name record — per-prop poses hide inside params_json, and
+    # the coverage charts need a filterable distractor count column
+    present = [n for n in asset_names if n in env.scene.rigid_objects]
+    for i in env_ids.tolist():
+        _record(env, "distractors", i, {"count": len(present), "names": present})

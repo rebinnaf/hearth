@@ -44,6 +44,17 @@ class GraspCfg:
     close_s: float = 0.5  # time given to CLOSE before lifting
     timeout_s: float = 3.0  # per-state cap: advance anyway (logs as timeout)
 
+    # --- trajectory diversity (plan-1A step 7): one scripted style = policies
+    # that overfit to one motion. All default OFF (regression-identical). ---
+    side_grasp_frac: float = 0.0  # fraction of episodes grasping the body from the side
+    side_grasp_z: float = 0.03  # side grasp: TCP z target above cup root (mid-body)
+    # approach-speed jitter: per-episode cap on how far the commanded target may
+    # lead the TCP during PRE_GRASP/DESCEND. (1.0, 1.0) disables the cap entirely.
+    approach_speed_mps: float = 1.2
+    speed_scale: tuple[float, float] = (1.0, 1.0)
+    pause_prob: float = 0.0  # chance of one extra dwell at PRE_GRASP or DESCEND arrival
+    pause_s: tuple[float, float] = (0.2, 0.8)
+
     # --- deliberate failure injection (week 4; labs want failure data) ---
     # fraction of episodes that get an injected failure, split evenly across
     # modes. Injected params are exposed via failure_params() and recorded in
@@ -65,6 +76,11 @@ FAIL_RELEASE = 2
 FAIL_SHALLOW = 3
 FAIL_NAMES = ["none", "offset_grasp", "early_release", "shallow_descend"]
 
+# grasp strategies
+STRAT_TOP_DOWN = 0
+STRAT_SIDE = 1
+STRAT_NAMES = ["top_down", "side"]
+
 
 class GraspController:
     """Vectorized state machine; one instance drives all envs."""
@@ -78,8 +94,18 @@ class GraspController:
         self.wait = torch.zeros(num_envs, device=device)
         self.timeouts = torch.zeros(num_envs, dtype=torch.long, device=device)  # diagnostics
         self.timeouts_by_state = torch.zeros(6, dtype=torch.long, device=device)  # which states stall
-        # fixed top-down orientation: gripper pointing down (wxyz)
-        self.down_quat = torch.tensor([0.0, 1.0, 0.0, 0.0], device=device).repeat(num_envs, 1)
+        # per-episode grasp orientation (wxyz); top-down default = gripper down.
+        # Sampled in _sample_strategy alongside the approach direction.
+        self.down_quat = torch.tensor([0.0, 1.0, 0.0, 0.0], device=device)
+        self.grasp_quat = self.down_quat.repeat(num_envs, 1)
+        # strategy state (plan-1A step 7)
+        self.strategy = torch.zeros(num_envs, dtype=torch.long, device=device)
+        self.approach_dir = torch.tensor([0.0, 0.0, -1.0], device=device).repeat(num_envs, 1)
+        self.approach_azim = torch.zeros(num_envs, device=device)
+        self.speed_scale_val = torch.ones(num_envs, device=device)
+        self.step_cap = torch.full((num_envs,), torch.inf, device=device)  # m per control step
+        self.pause_state = torch.full((num_envs,), -1, dtype=torch.long, device=device)
+        self.pause_extra = torch.zeros(num_envs, device=device)
         # frozen at CLOSE→LIFT: the cup rises with the hand, so a live "cup + lift_height"
         # target climbs away from the arm forever and LIFT can never arrive
         self.lift_target = torch.zeros(num_envs, 3, device=device)
@@ -95,6 +121,50 @@ class GraspController:
         self.wait[env_ids] = 0.0
         self.timeouts[env_ids] = 0
         self._sample_failures(env_ids)
+        self._sample_strategy(env_ids)
+
+    def _sample_strategy(self, env_ids):
+        """Draw this episode's trajectory variant for the given envs."""
+        cfg = self.cfg
+        if not torch.is_tensor(env_ids):
+            env_ids = torch.as_tensor(env_ids, device=self.device)
+        n = len(env_ids)
+
+        side = torch.rand(n, device=self.device) < cfg.side_grasp_frac
+        azim = 2 * torch.pi * torch.rand(n, device=self.device)
+        self.strategy[env_ids] = side.long()
+        self.approach_azim[env_ids] = torch.where(side, azim, torch.zeros_like(azim))
+        # approach direction points TOWARD the cup: top-down = straight down,
+        # side = horizontal at the sampled azimuth
+        side_dir = torch.stack([torch.cos(azim), torch.sin(azim), torch.zeros_like(azim)], dim=-1)
+        down_dir = torch.tensor([0.0, 0.0, -1.0], device=self.device).expand(n, 3)
+        self.approach_dir[env_ids] = torch.where(side.unsqueeze(-1), side_dir, down_dir)
+        # side grasp orientation: hand z along the approach direction, finger
+        # travel kept horizontal — q = qz(azim) * qy(90 deg); wxyz Hamilton product
+        # of (w1,0,0,z1) * (w2,0,y2,0) = (w1w2, -z1y2, w1y2, z1w2)
+        half = azim / 2
+        w1, z1 = torch.cos(half), torch.sin(half)
+        c = torch.full_like(w1, 0.7071067811865476)  # cos/sin of 45 deg
+        side_quat = torch.stack([w1 * c, -z1 * c, w1 * c, z1 * c], dim=-1)
+        self.grasp_quat[env_ids] = torch.where(
+            side.unsqueeze(-1), side_quat, self.down_quat.expand(n, 4)
+        )
+
+        lo, hi = cfg.speed_scale
+        if lo == 1.0 and hi == 1.0:  # jitter off: no cap at all (regression-identical)
+            self.speed_scale_val[env_ids] = 1.0
+            self.step_cap[env_ids] = torch.inf
+        else:
+            scale = lo + (hi - lo) * torch.rand(n, device=self.device)
+            self.speed_scale_val[env_ids] = scale
+            self.step_cap[env_ids] = scale * cfg.approach_speed_mps * self.dt
+
+        paused = torch.rand(n, device=self.device) < cfg.pause_prob
+        p_lo, p_hi = cfg.pause_s
+        extra = p_lo + (p_hi - p_lo) * torch.rand(n, device=self.device)
+        where = torch.randint(PRE_GRASP, DESCEND + 1, (n,), device=self.device)
+        self.pause_state[env_ids] = torch.where(paused, where, torch.full_like(where, -1))
+        self.pause_extra[env_ids] = torch.where(paused, extra, torch.zeros_like(extra))
 
     def _sample_failures(self, env_ids):
         """Draw this episode's failure injection for the given envs."""
@@ -134,6 +204,18 @@ class GraspController:
             chosen, release, torch.full_like(release, torch.inf)
         )
 
+    def strategy_params(self, env_id: int) -> dict:
+        """This env's trajectory variant, for the episode PARAMS record."""
+        out = {"strategy": STRAT_NAMES[int(self.strategy[env_id])]}
+        if int(self.strategy[env_id]) == STRAT_SIDE:
+            out["approach_azimuth_rad"] = round(float(self.approach_azim[env_id]), 4)
+        if torch.isfinite(self.step_cap[env_id]):
+            out["speed_scale"] = round(float(self.speed_scale_val[env_id]), 3)
+        if float(self.pause_extra[env_id]) > 0:
+            out["pause_s"] = round(float(self.pause_extra[env_id]), 3)
+            out["pause_state"] = ["", "PRE_GRASP", "DESCEND"][int(self.pause_state[env_id])]
+        return out
+
     def failure_params(self, env_id: int) -> dict:
         """This env's current injection, for the episode PARAMS record."""
         mode = int(self.failure_mode[env_id])
@@ -150,11 +232,21 @@ class GraspController:
         """ee_pos, cup_pos: (N, 3) in env-local frame. Returns (N, 8) IK-Abs actions."""
         cfg = self.cfg
 
-        grasp_pos = cup_pos + torch.tensor([0.0, 0.0, cfg.grasp_z_offset], device=self.device)
+        # grasp height depends on strategy: top-down at grasp_z_offset, side at mid-body
+        grasp_z = torch.where(
+            self.strategy == STRAT_SIDE,
+            torch.full_like(self.wait, cfg.side_grasp_z),
+            torch.full_like(self.wait, cfg.grasp_z_offset),
+        )
+        grasp_pos = cup_pos + torch.stack(
+            [torch.zeros_like(grasp_z), torch.zeros_like(grasp_z), grasp_z], dim=-1
+        )
         # failure injection: lateral miss and/or stopping short of the grasp height
         grasp_pos = grasp_pos + self.fail_offset
         grasp_pos[:, 2] += self.fail_shallow
-        pre_pos = grasp_pos + torch.tensor([0.0, 0.0, cfg.pre_grasp_height], device=self.device)
+        # pre-grasp backs off along the approach direction (top-down: straight
+        # above, exactly the pre-step-7 geometry; side: horizontal stand-off)
+        pre_pos = grasp_pos - self.approach_dir * cfg.pre_grasp_height
 
         # target position per state (HOME holds current pose)
         target = torch.where(
@@ -184,10 +276,14 @@ class GraspController:
         arrived = torch.linalg.norm(ee_pos - target, dim=-1) < cfg.position_threshold
         timed_out = self.wait > cfg.timeout_s
 
+        # pause injection: one extra dwell at the sampled state's arrival
+        dwell = cfg.dwell_s + torch.where(
+            self.state == self.pause_state, self.pause_extra, torch.zeros_like(self.pause_extra)
+        )
         advance = torch.zeros_like(arrived)
         advance |= (self.state == HOME) & (self.wait >= cfg.home_s)
-        advance |= (self.state == PRE_GRASP) & arrived & (self.wait >= cfg.dwell_s)
-        advance |= (self.state == DESCEND) & arrived & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == PRE_GRASP) & arrived & (self.wait >= dwell)
+        advance |= (self.state == DESCEND) & arrived & (self.wait >= dwell)
         advance |= (self.state == CLOSE) & (self.wait >= cfg.close_s)
         advance |= (self.state == LIFT) & arrived & (self.wait >= cfg.dwell_s)
         # timeout: move on rather than stall forever (HOLD never advances)
@@ -206,4 +302,15 @@ class GraspController:
         self.state = torch.where(advance & (self.state != HOLD), self.state + 1, self.state)
         self.wait = torch.where(advance, torch.zeros_like(self.wait), self.wait)
 
-        return torch.cat([target, self.down_quat, gripper.unsqueeze(-1)], dim=-1)
+        # approach-speed jitter: cap how far the commanded target may lead the
+        # TCP during the approach states (arrival still checks the true target;
+        # HOME must keep echoing ee_pos exactly — the alignment witness relies on it)
+        moving = (self.state == PRE_GRASP) | (self.state == DESCEND)
+        delta = target - ee_pos
+        dist = torch.linalg.norm(delta, dim=-1)
+        needs_cap = moving & torch.isfinite(self.step_cap) & (dist > self.step_cap)
+        if needs_cap.any():
+            capped = ee_pos + delta * (self.step_cap / dist.clamp_min(1e-9)).unsqueeze(-1)
+            target = torch.where(needs_cap.unsqueeze(-1), capped, target)
+
+        return torch.cat([target, self.grasp_quat, gripper.unsqueeze(-1)], dim=-1)

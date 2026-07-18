@@ -73,6 +73,10 @@ export default function Stats() {
     });
     const failureModes = catCount((e) => e.failure_mode);
     const outcomes = catCount((e) => e.outcome);
+    const strategies = catCount((e) => e.params?.strategy);
+    const tablecloth = catCount((e) =>
+      typeof e.params?.tablecloth === "boolean" ? (e.params.tablecloth ? "tablecloth" : "hard surface") : undefined
+    );
     const spawn = eps
       .filter((e) => Array.isArray(e.params?.cup_pos_xy))
       .map((e) => ({
@@ -96,6 +100,8 @@ export default function Stats() {
       hdris,
       failureModes,
       outcomes,
+      strategies,
+      tablecloth,
       spawn,
       light,
     };
@@ -171,6 +177,8 @@ export default function Stats() {
         {d.failureModes.length > 1 && (
           <CategoryBars title="Injected failure mode" data={d.failureModes} />
         )}
+        {d.strategies.length > 1 && <CategoryBars title="Grasp strategy" data={d.strategies} />}
+        {d.tablecloth.length > 1 && <CategoryBars title="Table surface" data={d.tablecloth} />}
         {d.hdris.length > 0 && <CategoryBars title="Episodes per kitchen backdrop (HDRI)" data={d.hdris} />}
         {d.textures.length > 0 && <CategoryBars title="Episodes per table texture" data={d.textures} />}
         {d.scale.length > 0 && <Histogram title="Cup scale" values={d.scale} />}
