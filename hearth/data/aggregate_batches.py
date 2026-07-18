@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--root", type=str, required=True, help="record_root of the batched run")
     parser.add_argument("--out", type=str, required=True)
     parser.add_argument("--repo_id", type=str, default="hearth/lift-cup-v2")
+    parser.add_argument("--repo_prefix", type=str, default="hearth/lift-cup",
+                        help="must match run_batched_generation's --repo_prefix")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--min_hdris", type=int, default=3,
                         help="backdrop coverage floor (plan-1A step 8): warn below this many distinct HDRIs")
@@ -40,7 +42,7 @@ def main():
             raise SystemExit(f"{out} exists — pass --overwrite")
         shutil.rmtree(out)
 
-    repo_ids = [f"hearth/lift-cup-batch{i}" for i in range(len(shards))]
+    repo_ids = [f"{args.repo_prefix}-batch{i}" for i in range(len(shards))]
     aggregate_datasets(repo_ids=repo_ids, aggr_repo_id=args.repo_id, roots=shards, aggr_root=out)
 
     params = pd.concat([pd.read_parquet(s / "params.parquet") for s in shards], ignore_index=True)

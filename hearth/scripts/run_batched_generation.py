@@ -33,16 +33,20 @@ def main():
     parser.add_argument("--episodes", type=int, required=True)
     parser.add_argument("--batch_size", type=int, default=500)
     parser.add_argument("--num_envs", type=int, default=8)
-    parser.add_argument("--fail_frac", type=float, default=0.3)
+    parser.add_argument("--fail_frac", type=float, default=None,
+                        help="grasp-task failure injection (appended only when given)")
     parser.add_argument("--cam_res", type=int, default=0)
     parser.add_argument("--record_root", type=str, required=True)
     parser.add_argument("--hdri_dir", type=str, default="/lambda/nfs/hearth/assets/hdris")
+    parser.add_argument("--script", type=str, default="hearth/scripts/run_grasp.py",
+                        help="recording script (e.g. hearth/scripts/run_right.py); unknown args pass through to it")
+    parser.add_argument("--repo_prefix", type=str, default="hearth/lift-cup")
     parser.add_argument("--convert_python", type=str, default=None,
                         help="lerobot-env python; batches are converted as they finish")
     parser.add_argument("--workers", type=int, default=10, help="converter shards per batch")
     parser.add_argument("--delete_intermediates", action="store_true",
                         help="delete a batch's npz dir after its conversion verifies")
-    args = parser.parse_args()
+    args, passthrough = parser.parse_known_args()
 
     root = Path(args.record_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -59,12 +63,15 @@ def main():
         env = os.environ.copy()
         if hdris:
             env["HEARTH_HDRI"] = Path(hdris[k % len(hdris)]).name
-        cmd = [sys.executable, str(REPO / "hearth/scripts/run_grasp.py"),
+        cmd = [sys.executable, str(REPO / args.script),
                "--headless", "--enable_cameras",
                "--num_envs", str(args.num_envs), "--episodes", str(n_eps),
-               "--record", str(batch_dir), "--fail_frac", str(args.fail_frac)]
+               "--record", str(batch_dir)]
+        if args.fail_frac is not None:
+            cmd += ["--fail_frac", str(args.fail_frac)]
         if args.cam_res:
             cmd += ["--cam_res", str(args.cam_res)]
+        cmd += passthrough
         t0 = time.monotonic()
         print(f"--- batch {k}: {n_eps} eps, HDRI={env.get('HEARTH_HDRI', '-')}", flush=True)
         r = subprocess.run(cmd, env=env)
@@ -72,6 +79,10 @@ def main():
             print(f"BATCH {k} RECORDING FAILED (rc {r.returncode}) — stopping; "
                   f"resume by rerunning (existing batches are kept)", flush=True)
             break
+        # stage-1 audit before conversion (numpy-only, seconds) so the
+        # converter's --audit auto path has verdicts to enforce
+        subprocess.run([sys.executable, "-m", "hearth.data.audit_intermediates",
+                        "--src", str(batch_dir)], cwd=str(REPO), env=env)
         report.append({"batch": k, "episodes": n_eps, "hdri": env.get("HEARTH_HDRI", ""),
                        "record_s": round(time.monotonic() - t0, 1)})
 
@@ -93,7 +104,7 @@ def _start_conversion(k: int, batch_dir: Path, args) -> tuple:
     log = open(batch_dir.parent / f"{batch_dir.name}-convert.log", "w")
     cmd = [args.convert_python, str(REPO / "hearth/data/convert_parallel.py"),
            "--src", str(batch_dir), "--out", str(out),
-           "--repo_id", f"hearth/lift-cup-batch{k}",
+           "--repo_id", f"{args.repo_prefix}-batch{k}",
            "--workers", str(args.workers), "--overwrite"]
     print(f"    conversion of batch {k} started (log: {log.name})", flush=True)
     return (k, subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT), batch_dir)
