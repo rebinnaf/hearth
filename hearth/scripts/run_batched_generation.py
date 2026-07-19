@@ -68,7 +68,9 @@ def main():
         env = os.environ.copy()
         if hdris:
             env["HEARTH_HDRI"] = Path(hdris[k % len(hdris)]).name
-        cmd = ["timeout", str(args.batch_timeout_s),
+        # -k: Kit traps SIGTERM into a shutdown that can hang with render
+        # threads alive (batch-6 zombie, 2026-07-18) — follow up with SIGKILL
+        cmd = ["timeout", "-k", "60", str(args.batch_timeout_s),
                sys.executable, str(REPO / args.script),
                "--headless", "--enable_cameras",
                "--num_envs", str(args.num_envs), "--episodes", str(n_eps),

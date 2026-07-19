@@ -130,6 +130,11 @@ def main():
         if params is not None and "success" in params.columns
         else {}
     )
+    # C5's heuristics encode the GRASP task (success = still holding at the
+    # end); righting deliberately releases the cup — gate on the task string
+    tasks_file = ds / "meta" / "tasks.parquet"
+    task_strings = str(pd.read_parquet(tasks_file).to_dict()) if tasks_file.exists() else ""
+    grasp_task = "pick" in task_strings
 
     checks_run = ["C1_tensors", "C2_teleport", "C3_indices"]
     checks_skipped = []
@@ -137,8 +142,11 @@ def main():
         checks_skipped.append({"check": "C4_video", "reason": "--no_video"})
     else:
         checks_run.append("C4_video")
-    if success_by_ep:
+    if success_by_ep and grasp_task:
         checks_run.append("C5_labels")
+    elif success_by_ep:
+        checks_skipped.append({"check": "C5_labels", "reason": f"task outside the grasp taxonomy ({task_strings[:60]})"})
+        success_by_ep = {}
     else:
         checks_skipped.append({"check": "C5_labels", "reason": "no params.parquet success column"})
 

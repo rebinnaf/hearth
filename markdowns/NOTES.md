@@ -264,3 +264,17 @@ Debug trail (each cost real time, don't re-learn):
 Cup registry: **300 pass / 322 sampled (93%), 49 MB, ~22 s/cup** (CoACD t=0.12 light-MCTS ≈ 10 s + retry for concave). Pilot found: concave hulls bloat volume (adaptive re-decompose), handleless cups need the rim-width cap. Sim gauntlet: first 80/80 pass upright PERFECT (0 drift/tilt) — **usd-core-authored physics needs no Kit fallback**. Objaverse: 15 CC-BY mugs (licenses recorded) in `assets/cups_eval`, 54 MB fetched, cache cleared.
 
 5k-set audit: **139/5000 (2.78%) label flags** = the documented early-release caveat, found independently by the audit. Writeup number.
+
+## 2026-07-18/19 — milestone-4 righting dataset session (Claude, autonomous)
+
+**Shipped `hearth-right-cup-5k`**: 4,892 eps / 2.9M frames / 57.6% success / 8 kitchens / full outcome taxonomy / handled 41% vs handleless 80%. Verification: per-batch stage-1 audits (2.0% rejection enforced) → stage-2 audit 4,892/4,892 clean → packet scan exact (5,815,514 = 2× frames). Card: DATASET-RIGHT-CUP.md.
+
+Debug trail:
+- **Kit traps SIGTERM into a hanging shutdown** → `timeout` without `-k` left a batch-recorder zombie burning the GPU 4.4 h at 100% CPU / 0% GPU (the close-hang signature again). Driver now uses `timeout -k 60` + rc-124 manifest check (complete-but-hung batches accepted — fired correctly on batch 5).
+- Conversion of 12 s episodes runs ~13 eps/hr/worker (PNG dump + stats dominate, not encoding) — the driver's serialized convert-behind-record design would have stretched to 38 h; restructured mid-run into record-only driver + separate 26-worker conversion chain (~330 eps/hr, cores saturated).
+- An approved-but-interrupted recovery command killed the conversion-chain tmux as collateral (batch-5 redo, ~2 h). Chain v2 skips completed batches (idempotent restarts).
+- Stage-2 C5 label heuristics are grasp-specific → 2,816 false warns on righting successes; audit_dataset now task-gates C5 via meta/tasks.parquet (mirrors the intermediates-audit gating).
+- `bc` not on Lambda images — awk for shell sums.
+- **MultiUsd asset choice binds per env at STARTUP** → 8 envs × 8 batches = 59 distinct cups, not 300. Same class as the HDRI per-run axis. Card documents it; fix = smaller batches or per-reset swap.
+
+Instance: booted 08:30Z Jul 18, terminated via API 07:1xZ Jul 19 ≈ 22.7 h × $1.29 ≈ **$29.3** (clean path would have been ~$19; the delta = zombie 4.4 h idle + conversion redo ~2 h + tail). Termination verified through the API (status `terminating`). Caches + logs archived to instance-state.

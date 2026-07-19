@@ -6,7 +6,14 @@
 
 ---
 
-## Current state (updated 2026-07-18 morning: **OVERNIGHT — plan-1A step 9 GATES GREEN + A2 registry & righting MILESTONES 1–3 DONE**)
+## Current state (updated 2026-07-19 morning: **A2 MILESTONE 4 SHIPPED — `hearth-right-cup-5k` on NFS; instance TERMINATED via API**)
+
+- **`datasets/hearth-right-cup-5k` (NFS): 4,892 eps / 2.9 M frames / 57.6 % success / 8 kitchens**, every episode outcome-classified (righted 68 % · miss 10 % · slip_during_rotation 9 % · rolled_away 9 % · placed_but_toppled 3 %), **handled 41 % vs handleless 80 %** (handle snags the perpendicular grasp — headline behavioral finding). Verified three ways: per-batch stage-1 audits (2.0 % total rejection enforced at conversion) · stage-2 audit **4,892/4,892 clean** · full packet scan (5,815,514 = exactly 2× frames). Card: **`DATASET-RIGHT-CUP.md`**; 100-ep sample in the viewer (`right-cup-5k`). Known limitation on the card: 59 distinct cups (MultiUsd binds assets per env at startup — per-run axis; fix = more smaller batches or per-reset swapping).
+- **Instance terminated via Lambda API (verified `terminating`)** after pre-terminate checklist; session logs archived to `instance-state/logs-20260719/`. Righting-run cost ≈ $29 / ~22 h (two recovered incidents documented in NOTES + guarded in the driver: `timeout -k` for Kit shutdown-hangs, rc-124 manifest check, task-gated audit heuristics).
+- **User QA queue:** viewer (`npm run dev`) → `right-cup-5k` sample + stats page · `DATASET-RIGHT-CUP.md` · commit history (all local).
+- **Next:** plan-1 Part B (pouring) planning round; A2 polish items (per-episode cup variety, handle-aware grasp site for handled cups, DESCEND-timeout tuning).
+
+## Previous state (2026-07-18 morning: OVERNIGHT — plan-1A step 9 GATES GREEN + A2 registry & righting MILESTONES 1–3 DONE)
 
 - **⚠️ INSTANCE 163.192.55.192 IS IDLE AND READY TO TERMINATE** — pre-terminate checklist done (processes killed, caches + session logs re-rsynced to `instance-state/`, GPU at 0 MiB). No API key on file, so please click Terminate in the Lambda console. Total overnight instance time ≈ 7.5 h ≈ $5.60.
 - **Plan-1A step 9 (instance gates): ALL GREEN.** Top-down regression 20/20 · side grasp 85 % (two fixes: 40° front-hemisphere approach; SM_Mug_A2 root=center so grasp z 0.010) · 60-ep mixed run with every feature: 0 % audit rejection, 310 eps/hr, `--audit require` conversion + merged reports, stage-2 audit clean → set pulled to Mac + in the viewer (`lift-cup-mixed60`) · **5k-set audit: 139/5000 = 2.78 % label flags — the audit independently found the documented early-release caveat** (writeup number) · fabric/tablecloth + distractor-count + strategy/speed/pause params all recorded per episode.

@@ -27,6 +27,8 @@ Sim-dynamic (instance): upright drift <5 mm & tilt <5° after 5 s; side-spawn re
 
 ## Status checkboxes
 
+- [x] **MILESTONE 4 — `hearth-right-cup-5k` SHIPPED (2026-07-19).** 4,892 episodes / 2.9 M frames, 57.6 % success, 8 kitchens, full righting-outcome taxonomy (99.8 % coverage), handled 41 % vs handleless 80 %, three-way verification (stage-1 audits per batch → 2.0 % rejection at conversion → stage-2 audit 4,892/4,892 clean → full packet scan exact). Card: `DATASET-RIGHT-CUP.md`. Known limitation: 59 distinct cups (MultiUsd binds per env at startup — per-run axis like HDRI). ~22 h wall, ≈ $29 incl. two recovered incidents (Kit shutdown-hang zombie; interrupted-conversion redo — both now guarded in the driver).
+
 - [x] **A2-1 venv** — trimesh 4.12.2, manifold3d, coacd 1.0.7, usd-core 26.5 (+shapely/networkx/rtree for slice/boolean paths).
 - [x] **A2-2 tracer bullet** — hardcoded cup end-to-end: watertight, volume/analytic = 1.01, cavity open through 18 hulls, USD reopens with correct schemas.
 - [x] **A2-3 core modules + tests** — `tests/test_cupgen.py` (200-param profile sweep, 20 built cups, cavity probe) passes in ~14 s.
