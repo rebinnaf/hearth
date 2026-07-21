@@ -278,3 +278,23 @@ Debug trail:
 - **MultiUsd asset choice binds per env at STARTUP** → 8 envs × 8 batches = 59 distinct cups, not 300. Same class as the HDRI per-run axis. Card documents it; fix = smaller batches or per-reset swap.
 
 Instance: booted 08:30Z Jul 18, terminated via API 07:1xZ Jul 19 ≈ 22.7 h × $1.29 ≈ **$29.3** (clean path would have been ~$19; the delta = zombie 4.4 h idle + conversion redo ~2 h + tail). Termination verified through the API (status `terminating`). Caches + logs archived to instance-state.
+
+## 2026-07-21 — Part B (pouring) feasibility spike (Claude, ~1.5h instance)
+
+**Feasibility: YES, PhysX PBD fluids are viable in our Isaac 5.1 install.** Reference files (gold — read these first next session):
+- `omni.physx/scripts/particleUtils.py` — the high-level fluid API. Key fns: `add_physx_particle_system`, `add_pbd_particle_material` + `AddPBDMaterialWater`/`AddPBDMaterialViscous`, `create_particles_grid`, `add_physx_particleset_points`, and rendering helpers `add_physx_particle_isosurface`/`_smoothing`/`_anisotropy`. Maps 1:1 to plan-1 Part B.
+- `omni.physx.demos/scenes/ParticleSamplerDemo.py` + `ParticleDemoBaseDemo.py` — working container-catches-fluid reference. Uses `demo.setup_physics_scene` + `get_demo_room` for the scene, `create_particle_box_collider` for the catch basin.
+
+**Established this session** (spike: `hearth/scripts/fluid_sandbox.py`, WIP):
+- Particles simulate as a coherent fluid (self-collision holds them as a blob) — confirmed with isaacsim.core.api SimulationContext.
+- Rendering works via Replicator (`rep.create.camera` + render_product + rgb annotator). Framing still needs a proper camera helper (renders came out mis-framed on the tiny 5cm scene).
+- **Fabric gotcha**: PhysX writes particle positions to Fabric, not USD. `carb` settings `/physics/updateToUsd` + `/physics/updateParticlesToUsd` = True forces write-back so numpy readback AND the USD renderer see live positions.
+- Offsets are unit-sensitive (meters): `particle_contact_offset ~0.006`, `fluid_rest_offset = 0.99*0.6*contact`, grid spacing `2*fluid_rest`. Water/viscous material fns scale surface_tension/viscosity by metersPerUnit internally.
+- Cheap: ~1000 particles ran at interactive rates on the A10.
+
+**OPEN (the "fluids fight back" wall, as plan-1 predicted):** scene-wiring integration. Could not yet get particles to *simultaneously* simulate, collide with static container walls, and write back — under one sim context:
+- isaacsim.core.api SimulationContext: particles fall under gravity but pass straight through ALL static/kinematic colliders (ground, box basin) even at 1 m/s from 2cm up — so it's NOT tunneling, particle-vs-static collision simply isn't registering. Tried: thick walls, matched contact/rest offsets, CCD, non_particle_collision_enabled, kinematic rigid bodies — none caught them.
+- isaaclab.sim SimulationContext (repo's proven pattern): particles frozen at init (don't move) — sim-owner path mismatch (`/physicsScene`) or writeback override.
+- **Next**: replicate the demo's EXACT scene construction (`demo.setup_physics_scene` — study what scene/collision-group setup it does that ours lacks) rather than hand-rolling. This is methodical source-study, not live iteration. THEN build the fluid module + pour task.
+
+Instance terminated via API after the spike (idle-billing during Mac-side study is waste; resume when ready to iterate the fluid scene).
