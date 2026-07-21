@@ -6,7 +6,13 @@
 
 ---
 
-## Current state (updated 2026-07-21: **PART B (POURING) PLANNED + FLUID FEASIBILITY PROVEN — Milestone 1 is next, needs an instance**)
+## Current state (updated 2026-07-21 session 2: **PART B M1 FLUID BLOCKER SOLVED — particles collide + pool; remaining M1 is tuning**)
+
+- **Part B Milestone 1 fundamental blocker CRACKED.** Particle fluid falls, collides with the container, pools stably, renders, positions USD-readable (`hearth/scripts/fluid_sandbox.py`, committed). Root cause was `isaacsim.core` `SimulationContext` not wiring particle↔collider collision into PhysX; **fix = low-level `omni.physx` simulation-interface stepping** (`attach_stage`+`simulate`+`fetch_results`) + fabric extension off + TGS/GPU-dynamics + `add_ground_plane` + cm units. Full recipe in NOTES + plan-b doc.
+- **NEXT: finish M1 (tuning, no blockers) then M2/M3.** Remaining M1: finer particles (reduce contact_offset), `add_physx_particle_isosurface` for a liquid look, open **registry cup** container (visible fluid + cavity pooling), tilt source→target pour. Then M2 (robot scripted pour ≥60% + measure per-episode cost) → M3 (generation). All instance work; steps 2–8 in `plan-b-requirements-and-steps.md`.
+- **Instances:** none running (M1 instance terminated via API after the breakthrough).
+
+## Previous state (2026-07-21 session 1: PART B PLANNED + FLUID FEASIBILITY PROVEN — Milestone 1 next)
 
 - **Plan-2 (training/verification) deferred to another team member** (user decision 2026-07-21) — we continue building the generation catalog. Part B = pouring; approved plan + working doc **`markdowns/plan-b-requirements-and-steps.md`**.
 - **Fluid feasibility spike DONE (2026-07-21):** PhysX PBD fluids work in our install — clean `particleUtils` API (maps 1:1 to plan-1 Part B), particles simulate as fluid, Replicator render works, ~1000 particles cheap. WIP spike committed: `hearth/scripts/fluid_sandbox.py`. **The one open wall = the `omni.physx.fabric` extension** (fabric on → particle positions in Fabric, USD reads frozen; `ParticleDemoBase` disables it). Full findings + the fix path in NOTES + the plan-b doc.
