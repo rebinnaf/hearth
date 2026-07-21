@@ -298,3 +298,19 @@ Instance: booted 08:30Z Jul 18, terminated via API 07:1xZ Jul 19 ≈ 22.7 h × $
 - **Next**: replicate the demo's EXACT scene construction (`demo.setup_physics_scene` — study what scene/collision-group setup it does that ours lacks) rather than hand-rolling. This is methodical source-study, not live iteration. THEN build the fluid module + pour task.
 
 Instance terminated via API after the spike (idle-billing during Mac-side study is waste; resume when ready to iterate the fluid scene).
+
+## 2026-07-21 (session 2) — Part B M1 fluid collision CRACKED (Claude)
+
+**The blocker is solved.** Particle fluid now falls, collides with the container, pools, and stays (stable step 30→140). Root cause was NOT fabric/offsets/units/collider-type (all ruled out across ~10 runs) — it was **isaacsim.core.api `SimulationContext`**: its `reset()`/`step()` does NOT wire particle↔collider collision into the PhysX SDK, so particles simulated (fell, self-cohered) but ignored every collider.
+
+**The fix (recipe that works), in `hearth/scripts/fluid_sandbox.py`:**
+1. Step physics via the LOW-LEVEL interface, not SimulationContext:
+   `physx_sim = omni.physx.get_physx_simulation_interface()`; `physx_sim.attach_stage(get_stage_id())`; loop `physx_sim.simulate(dt, t)` + `physx_sim.fetch_results()`; `simulation_app.update()` to drive rendering between steps. (This is exactly how omni.physxtests `PhysicsBaseTestCase.step()` does it.)
+2. Disable `omni.physx.fabric` extension (`set_extension_enabled_immediate(..., False)`) so particle positions write to USD (renderer + numpy readback see live state).
+3. Scene: `PhysxSceneAPI` with `EnableGPUDynamics=True`, `BroadphaseType=GPU`, `SolverType=TGS`, `EnableExternalForcesEveryIteration=True`, `GpuMaxParticleContacts=2**20`.
+4. Ground/colliders: `physicsUtils.add_ground_plane` (UsdPhysics.Plane) works; plain static Cube colliders (`UsdPhysics.CollisionAPI`) also collide once the stepping is right.
+5. Units: **cm** (`metersPerUnit=0.01`, `--units_per_m 100`) — the PBD solver's tuned regime; gravity `9.81*U`, velocities/offsets ×U. (Meters may work now too with the stepping fix — untested; the fix was the stepping, not units.)
+
+**Remaining M1 (tuning, NOT blockers):** particles are coarse (contact 0.8cm ≈ 16% of a 5cm basin → chunky) — reduce contact_offset for finer fluid; add `add_physx_particle_isosurface`/smoothing for a liquid surface (currently discrete spheres); use an OPEN cup container (registry cup) so fluid is visible + test pooling in the cavity; tilt source→target to pour. Then M2 (robot).
+
+Instance a8a9427... booted then terminated via API after the breakthrough (~1.5h). Fill sized to sit inside the container confirmed (grid 5 = 125 particles pool inside the basin, only 1-2 rim strays).
