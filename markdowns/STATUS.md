@@ -6,7 +6,14 @@
 
 ---
 
-## Current state (updated 2026-07-19 morning: **A2 MILESTONE 4 SHIPPED — `hearth-right-cup-5k` on NFS; instance TERMINATED via API**)
+## Current state (updated 2026-07-21: **PART B (POURING) PLANNED + FLUID FEASIBILITY PROVEN — Milestone 1 is next, needs an instance**)
+
+- **Plan-2 (training/verification) deferred to another team member** (user decision 2026-07-21) — we continue building the generation catalog. Part B = pouring; approved plan + working doc **`markdowns/plan-b-requirements-and-steps.md`**.
+- **Fluid feasibility spike DONE (2026-07-21):** PhysX PBD fluids work in our install — clean `particleUtils` API (maps 1:1 to plan-1 Part B), particles simulate as fluid, Replicator render works, ~1000 particles cheap. WIP spike committed: `hearth/scripts/fluid_sandbox.py`. **The one open wall = the `omni.physx.fabric` extension** (fabric on → particle positions in Fabric, USD reads frozen; `ParticleDemoBase` disables it). Full findings + the fix path in NOTES + the plan-b doc.
+- **NEXT: Part B Milestone 1 (fluid sandbox) — needs an instance.** Disable `omni.physx.fabric`, replicate the demo's `setup_physics_scene`, get fluid to fall+collide+pool in a box basin then a registry cup (USD-readable positions), fix the Replicator camera framing, tilt source→target. This is the make-or-break gate; **no pour-task code until it passes** (steps 2–8 in the plan-b doc). Provision an A10, restore per `environment.md`, iterate `fluid_sandbox.py`.
+- **Instances:** none running (pouring instance 64.181.230.198 terminated via API after the spike — idle-billing during Mac-side planning is waste).
+
+## Previous state (2026-07-19 morning: A2 MILESTONE 4 SHIPPED — `hearth-right-cup-5k` on NFS; instance TERMINATED via API)
 
 - **`datasets/hearth-right-cup-5k` (NFS): 4,892 eps / 2.9 M frames / 57.6 % success / 8 kitchens**, every episode outcome-classified (righted 68 % · miss 10 % · slip_during_rotation 9 % · rolled_away 9 % · placed_but_toppled 3 %), **handled 41 % vs handleless 80 %** (handle snags the perpendicular grasp — headline behavioral finding). Verified three ways: per-batch stage-1 audits (2.0 % total rejection enforced at conversion) · stage-2 audit **4,892/4,892 clean** · full packet scan (5,815,514 = exactly 2× frames). Card: **`DATASET-RIGHT-CUP.md`**; 100-ep sample in the viewer (`right-cup-5k`). Known limitation on the card: 59 distinct cups (MultiUsd binds assets per env at startup — per-run axis; fix = more smaller batches or per-reset swapping).
 - **Instance terminated via Lambda API (verified `terminating`)** after pre-terminate checklist; session logs archived to `instance-state/logs-20260719/`. Righting-run cost ≈ $29 / ~22 h (two recovered incidents documented in NOTES + guarded in the driver: `timeout -k` for Kit shutdown-hangs, rc-124 manifest check, task-gated audit heuristics).
