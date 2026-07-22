@@ -6,6 +6,7 @@ Decisions, links, learnings, and cloud spend tracking. Newest entries at the top
 
 | Date | Provider | Instance | Hours | Cost | Notes |
 |------|----------|----------|-------|------|-------|
+| 2026-07-21 | Lambda | A10 24GB @ **$1.29/hr** | ~2.0 | ~$2.60 | Part B session 3: M1 PASSED (pour cup→cup) + 24-run param sweep + 39-cup gauntlet + robot/fluid probes + cost measurement. Terminated via API ✅ **NOTE: Lambda A10 is now $1.29/h, not $0.75 — update budget assumptions.** |
 | 2026-07-13/14 | Lambda | A10 24GB @ $0.75/hr | ~13.8 | ~$10.40 | W3 D1–5 + W4 D1–4, overnight autonomous session: lerobot env + pipeline + 100-ep + **5k datasets** shipped & verified ✅ |
 | 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~4 | ~$3 | Week 2 Days 1–5: full randomization + cameras + asset swap + grid ✅ |
 | 2026-07-11 | Lambda | A10 24GB @ $0.75/hr | ~2.5 | ~$2 | W1 Days 4+5 in one session: grasp 5/5 fixed, 20/20 randomized, video recorded ✅ |
@@ -314,3 +315,574 @@ Instance terminated via API after the spike (idle-billing during Mac-side study 
 **Remaining M1 (tuning, NOT blockers):** particles are coarse (contact 0.8cm ≈ 16% of a 5cm basin → chunky) — reduce contact_offset for finer fluid; add `add_physx_particle_isosurface`/smoothing for a liquid surface (currently discrete spheres); use an OPEN cup container (registry cup) so fluid is visible + test pooling in the cavity; tilt source→target to pour. Then M2 (robot).
 
 Instance a8a9427... booted then terminated via API after the breakthrough (~1.5h). Fill sized to sit inside the container confirmed (grid 5 = 125 particles pool inside the basin, only 1-2 rim strays).
+
+## 2026-07-21 (session 3) — M1 tuning: fine fluid + registry cup + pour (Claude)
+
+Instance 165.1.72.152 (A10, us-west-1, user-launched). **NOTE: Lambda A10 is now $1.29/h, not the $0.75 recorded elsewhere in these docs.** Baseline re-verified first: the session-2 recipe reproduced exactly on a fresh box (27 particles, stable step 25→125).
+
+**Fine particles tunnel thin walls — and the failure signature identifies itself.** Dropping `contact_offset` 0.008→0.003 (27→416 particles) leaked 42 particles through the basin's 1 cm floor. They punched through in the first 25 steps and the count then froze *exactly* at 42 for the rest of the run: a one-time tunneling event, not progressive seepage through a bad offset. Arithmetic confirms it — a 2 cm fall reaches ~63 cm/s = **1.05 cm of travel per 1/60 s step against a 0.3 cm contact offset**. The old coarse 0.8 cm offset was marginally larger than per-step travel, which is the only reason it never showed.
+Two fixes, both needed for pouring (fluid falls further, ~140 cm/s):
+1. `--substeps 4` (dt → 1/240) so per-step travel (~0.26 cm) stays under the contact offset.
+2. **`--collider_contact`: decouple the container's collision margin from particle size.** Shrinking particles for looks was silently shrinking the walls' margin. Fine fluid, fat walls. After both: `spilled=0`, 416/416 contained.
+
+**Registry cups hold fluid (M1 gate PASSED).** 1,864 particles, ~1,700 stable in the cavity from step 25→175, finite throughout. Cups need particle-scale contact/rest offsets pushed onto their 13 `Collisions/piece_*` hulls; the CollisionAPI itself is already there.
+
+**Three self-inflicted bugs worth remembering (all cost a run each):**
+- **Wrong asset path.** Cups live at `/lambda/nfs/hearth/assets/cups/`, NOT `repo/assets/`. A cup USD that fails to load composes to an *empty reference* and yields a silently fluid-transparent container — the fluid just falls through and nothing warns you. `make_cup_container` now raises if it finds no collidable mesh. **A USD reference failing is not an error by default; check it.**
+- **`strings` cannot prove a USD schema absent.** A `strings`-based scan "found" that all 300 registry cups lacked `PhysicsCollisionAPI`; the real (Kit-loaded) prim dump shows every cup has it on all 13 pieces. Crate files store tokens in a compressed table. **Retracted — the registry is healthy.** Use `hearth/scripts/inspect_cup_usd.py` (added this session) for schema questions.
+- **`XformCommonAPI.SetPivot` pivot is in LOCAL PRE-SCALE space.** Ops compose as `T·P·R·S·P⁻¹`, so `P⁻¹` applies before the scale. Passing a pivot in stage cm (12.19) to a cup scaled ×100 threw the source cup ~12 m below the scene; the fluid poured into empty air. Replaced with explicit rim tracking: `translate = rim_target − R_y(θ)·(0,0,H)`, which drives the rim along its arc and solves the body from it — unambiguous, and the same math M2's controller needs.
+
+**Camera framing was never fixed from the first spike, and the numbers hide it.** A Replicator camera is ~41° FOV; at the old fixed 17 cm standoff a 12 cm cup subtends ~39°, so every frame was pure cup wall. Worse, **cups are opaque — a low side view can never show the liquid inside**, so elevation matters as much as distance. Framing is now auto-computed from scene extent with `--cam_elev` (default 0.9× distance, looking down over the rim). Always look at the frames: B3/C3 produced identical, healthy-looking numbers while rendering nothing usable.
+
+Isosurface/smoothing/anisotropy apply their API **to the particle system prim itself** (not a child path), and are render-only — physics numbers are bit-identical with and without, which is the expected result, not a bug.
+
+**Initial-overlap spill:** registry cups have a convex bulge, so a straight-bore cylindrical fill overlaps the wall and PhysX ejects those particles on step 0 (23/1864). `--fill_radius_frac 0.85` → `spilled=0`.
+
+### Stepper A/B — the pour env must own its stepping (2026-07-21 session 3)
+
+Re-tested `isaacsim.core` SimulationContext against the low-level PhysX interface on an identical scene (`fluid_sandbox.py --stepper {physx,simcontext}`), because session 2's conclusion was reached amid several confounds and today several confident conclusions were overturned. **Session 2 was right, and the pour env cannot use the standard Isaac Lab step loop.**
+
+- `--stepper physx`: fluid settles, z range 3.148 -> 2.229 over 100 steps.
+- `--stepper simcontext`: particles **completely frozen** — z range byte-identical at steps 0, 40 and 80. Note the signature differs from session 2's "falls through colliders"; the common result is that particles are not simulated.
+
+**The trap worth remembering:** the frozen run reported `transfer_frac: 1.0`. Every particle was still sitting in its spawn position inside the source cup, and the in-target metric happily called that a perfect pour. A success metric that cannot distinguish "worked" from "never ran" is the single most repeated failure mode of this session (see also: identical B3/C3 numbers with unusable renders; --pour missing yet numbers looking like a healthy static run).
+
+**Consequence for M2 (step 3):** `pour_cup_env_cfg` cannot rely on ManagerBasedEnv's `sim.step()`. The env must drive `omni.physx.get_physx_simulation_interface()` itself (attach_stage + simulate + fetch_results) with fabric disabled, and Isaac Lab's managers used for scene/events/observations only. This is the plan's documented top risk, now confirmed rather than suspected.
+
+### Pour parameter sweep — 24 runs, 4 cups x tilt {90,110,130} x ramp {60,120}
+
+| transfer % | cup_0000 | cup_0007 | cup_0042 | cup_0113 |
+|---|---|---|---|---|
+| 90d ramp60 | 15.2 | 34.1 | 1.8 | 50.8 |
+| 90d ramp120 | 8.8 | 31.8 | 0.0 | 46.3 |
+| 110d ramp60 | 97.3 | 88.2 | 68.4 | 99.4 |
+| 110d ramp120 | 97.1 | 86.0 | 67.5 | 99.4 |
+| 130d ramp60 | 97.3 | 93.9 | 67.4 | 99.4 |
+| 130d ramp120 | 97.3 | 93.5 | 67.7 | 99.4 |
+
+- **Tilt angle is a cliff, not a gradient.** 90 -> 110 deg moves cup_0042 from 1.8% to 68% and cup_0000 from 15% to 97%; above 110 it is flat. At 90 deg the cup is merely horizontal and the liquid pools against the lower wall. Controller default `tilt_deg = 120` sits safely past the cliff.
+- **Ramp speed barely matters** (1-3 points, within noise). An earlier read of the partial data called faster tilts clearly better; the full grid does not support that. Good randomization axis precisely because it does not dominate the outcome.
+- **cup_0042 ceilings at ~68% at every angle** — its geometry retains liquid. This is the evidence behind `poured_frac = 0.60`: an 0.80 bar would fail such cups for reasons no robot can affect.
+- **Max spill across all 24 runs: 0.21%.** Fixed-cup pours essentially never spill, so M2's spill-based failure modes must come from robot error, not from the fluid.
+
+### Units + timestep convergence — an IMPORTANT caveat on the pour numbers (session 3)
+
+**Meters work.** `--units_per_m 1` pours fine (94.5% transfer). The cm requirement recorded in session 2 was never fundamental — the fix was always the STEPPING. This unblocks M2 materially: the pour env can stay in Isaac Lab's native metre world with the stock Franka assets, instead of scaling a robot into a cm stage.
+
+**But the pour result does not converge under timestep refinement.** Same scene, same tilt, only `--substeps` varied:
+
+| substeps | cm transfer / spill | metres transfer / spill |
+|---|---|---|
+| 4  | 97.3% / **0.0%**  | 94.5% / 2.7%  |
+| 8  | 95.7% / 1.8%      | 76.8% / 20.4% |
+| 16 | 79.5% / **17.9%** | 69.9% / 26.8% |
+
+Both unit systems degrade the same way, so this is the **timestep, not the units** (metres is simply more dt-sensitive). A converging simulation should approach a fixed answer as dt shrinks; this drifts monotonically toward more spill. That is characteristic of PBD: it is constraint projection, not a converging discretisation, so behaviour is governed by solver-iterations-per-unit-time. Coarse dt over-damps the fluid; fine dt is livelier and splashier.
+
+**Consequences — do not overclaim:**
+1. **The "0 spilled" M1 headline is a property of `substeps=4`, not a physical fact.** Quote it as "no spill at our fixed solver settings", never as "pouring does not spill".
+2. `(substeps, solver_position_iterations, contact_offset)` are part of the TASK DEFINITION and must be pinned and stated on the dataset card. Changing them silently changes the labels.
+3. Spill-based outcomes (`spilled`, `missed_target`) are the most solver-sensitive labels we will ship. `poured`/`underfilled` are far more robust — transfer stays 70-97% across the whole matrix while spill moves 0-27%.
+4. Before M3, decide the pinned config deliberately (M2 should sanity-check the chosen dt against a couple of real robot pours) rather than inheriting `substeps=4` because it happened to look cleanest.
+
+### Robot + fluid in one scene: INCOMPATIBLE in this install (session 3) — M2 needs an architecture decision
+
+`hearth/scripts/robot_fluid_probe.py` tests a Franka (Isaac Lab `Articulation`) and a PBD fluid in one scene. **Result: you can have one or the other, not both.**
+
+| setup | robot | fluid |
+|---|---|---|
+| low-level stepping, no SimulationContext (**control**) | n/a | **moves** (dz 0.26) |
+| `SimulationContext` owns the stage, `sim.step()` | moves (joint delta 2.94) | **frozen** (dz 0.0000) |
+| ditto + fabric ON, particles read back via Fabric | moves | frozen |
+| ditto + Isaac Lab configured natively for particles (`use_fabric=False`, `PhysxCfg.gpu_max_particle_contacts`) | moves | frozen |
+| `attach_stage()` AFTER `sim.reset()` | views die: "Failed to get DOF positions from backend" | (n/a) |
+| `attach_stage()` BEFORE `sim.reset()` (views survive) + low-level stepping | moves | frozen |
+
+**The control matters**: the same probe scene's fluid DOES simulate under the pure low-level path, so these verdicts are about the stepping, not a broken scene. (I nearly reported the negative result without running that control — three "INCOMPATIBLE" verdicts would have been worthless.)
+
+Mechanisms ruled out by direct inspection, not assumption: fabric on/off; sim-owner path mismatch (both scenes verified); GPU dynamics / broadphase / solver (**verified identical**: `gpu_dynamics=True broadphase=GPU solver=TGS` in both the working and frozen modes); USD write-back carb settings (verified `True` after reset); attach ordering. **Merely initialising a SimulationContext stops the particle solver.**
+
+**Two candidate architectures for M2 — needs a human decision:**
+- **(A) Custom stepping, no Isaac Lab `Articulation`.** Drive the Franka through USD joint drives + our own IK, stepping low-level. Keeps one scene and true two-way coupling, but abandons Isaac Lab's articulation/IK/manager machinery, and the repo convention that randomisation flows through the event manager.
+- **(B) Two-pass, one-way coupling.** Pass 1: the robot pours an EMPTY cup in the normal Isaac Lab pipeline (event manager, recorder, all conventions intact) and we record cup poses + joint states. Pass 2: replay those poses as kinematic cups in the proven fluid scene, with the robot posed kinematically for the visuals, and render there. Cheaper than it sounds (the M1 sandbox already animates kinematic cups), and liquid mass is small next to cup+gripper so one-way coupling is defensible. Costs: ~2x sim, and the liquid cannot perturb the robot.
+
+**Per-episode fluid cost** (400 steps, cup_0000, substeps 4, pour 120 deg):
+
+| config | particles | sim seconds | steps/s |
+|---|---|---|---|
+| fill 0.02 iso | 820 | 14.3 | 27.9 |
+| fill 0.02 noiso | 820 | 4.6 | 86.6 |
+| fill 0.03 iso | 1312 | 14.5 | 27.6 |
+| fill 0.04 iso | 1804 | 14.6 | 27.3 |
+
+**Particle count is nearly free** (820 -> 1804 costs 2%); cost is fixed per-step overhead. **Isosurface is 3x** and is what makes the fluid read as liquid, so a visual dataset must pay it. ~14.5 s/episode of sim vs ~2.8 s for the lift task = ~5x, the good end of the plan's predicted 5-20x. Sizing for M3 should assume ~5x lift-task cost per episode plus Kit startup (~60 s, amortise by batching many cups per launch — the 40-cup gauntlet spent most of its wall time in startup).
+
+### Prior art + a better hypothesis for the robot/fluid freeze (research, 2026-07-21, no GPU)
+
+Researched after the six probes, and it reframes the problem:
+
+1. **Isaac Lab does not officially support fluids.** Open proposal: **isaac-sim/IsaacLab#2004 "[Proposal] Cloth and Fluid Simulation API"** — cloth/fluid "isn't officially supported through the Isaac Lab API yet" although Isaac Sim itself has it. No confirmed workaround in the issue. So our incompatibility is a documented framework gap, not a config error we failed to find.
+2. **PhysX one layer down DOES support it.** Omni Physics "Particles" dev guide: PBD particle sets "can interact with all other simulation objects **such as articulations**, and rigid/deformable bodies." The capability exists; Isaac Lab's wrapper is the obstacle.
+3. **Existence proof to copy: OmniGibson / BEHAVIOR-1K** (built on Isaac Sim, NOT Isaac Lab) runs fluid particle systems together with robots. **Read `omnigibson/systems/micro_particle_system.py`** (StanfordVL/OmniGibson) — its fluid class uses native PhysX particle systems + isosurface rendering in a robot simulator.
+
+**BEST UNTESTED HYPOTHESIS for the freeze — a separate particle fetch.** PhysX 5 docs (ParticleSystem) state particle results are ready only after **`PxScene::fetchResultsParticleSystem()`**, which is a DIFFERENT call from the rigid-body `fetchResults()`. Our loop calls only `fetch_results()`; `SimulationContext` presumably also never issues the particle-specific fetch. That would produce exactly the observed signature — robot advances, particle state never published, scene config identical in working and frozen modes — and it means the fluid may have been *simulating* all along in the frozen modes, with only the readback stale. **Next session: look for a particle fetch/results call on `omni.physx` interfaces (dir() the simulation interface) and try it after each step.** If this is it, both M2 architectures collapse into "just use Isaac Lab + one extra call".
+
+Caveat on why the low-level path DOES work today: it may be that `attach_stage` + `simulate`/`fetch_results` publishes particles as a side effect, while the SimulationContext path does not. Untested.
+
+**Related prior art for the writeup:** FluidLab (ICLR'23, Franka pouring/latte-art, but Taichi-MPM not Isaac); "Learning Particle Dynamics Subject to Rigid Body Manipulations Using GNNs" (closest dataset shape to ours: jug/cup/floor, 1200 sims x 415 steps); SimLiquid; PourIt! (liquid perception). Also PhysX issue #191 "Particle Systems - Dynamic Coupling" for two-way coupling limits.
+
+### RESOLVED: Option A is viable — robot + fluid DO coexist (2026-07-21, instance 163.192.42.73)
+
+**`OPTION_A_VIABLE`**: `robot_fluid_probe.py --mode usddrive` runs a Franka and a PBD fluid in ONE scene, simultaneously, with true two-way coupling:
+- Franka referenced as plain USD, joints commanded via `UsdPhysics.DriveAPI` targets (7 revolute joints, force drive, stiffness 1e5 / damping 1e4)
+- NO Isaac Lab `Articulation`, NO `SimulationContext`
+- stepped with the proven low-level `attach_stage` + `simulate` + `fetch_results`
+- result: fluid dz 0.2649 **and** hand link moved 0.3321 m in world space
+
+**The incompatibility is specifically Isaac Lab's `Articulation`/`SimulationContext` layer, which is exactly what issue #2004 says is unsupported for fluids.** It is NOT a PhysX limitation — PhysX couples particles to articulations fine, as the docs claim.
+
+**OmniGibson's recipe did NOT transfer.** Replicating their settings exactly (fabric ON, `enable_gpu_dynamics` via PhysicsContext, `/physics/updateToUsd=False` + `/physics/updateParticlesToUsd=True`, particle system bound to `get_current_physics_scene_prim()`) still froze the particles. They presumably depend on more of their own Simulator machinery (pre/post physics step callbacks, fabric hierarchy) than a settings copy captures. Nine configurations tested in total; only paths WITHOUT an initialised SimulationContext ever simulate particles.
+
+**Three measurement bugs on the way to this result — the recurring theme of the whole session.** `PhysxJointStateAPI` (wrong schema name) -> `JointStateAPI` (returned nothing) -> hand-link world transform (worked). The first two reported `robot_moved=False`, i.e. a FALSE NEGATIVE that would have discarded a viable architecture. Also disproven along the way: a stale-USD-handle theory (prim re-fetched fresh each read: still frozen) and an app-update theory (`sim.step(render=True)` + `simulation_app.update()`: still frozen, though joint deltas shifted, proving the code path did change). **Whenever a probe says "X didn't happen", verify the instrument can detect X happening at all.**
+
+**Open questions before M2 can be built on Option A:**
+1. **IK.** PourController emits EE poses; DriveAPI takes JOINT targets. Isaac Lab's `DifferentialIKController` needs Jacobians from the physics views we no longer have. Need either an external IK (analytic Franka IK / pinocchio / ikpy) or a Jacobian source that works without Isaac Lab views. **This is the main remaining unknown.**
+2. **Conventions.** Without a ManagerBasedEnv there is no event manager, which the repo conventions require for randomization. Either hand-roll randomization (documented deviation) or find a way to reuse the event-manager terms standalone.
+3. Recorder is fine — `hearth/data` works off plain arrays.
+
+### M2 FULLY UNBLOCKED: Option A works end-to-end, IK included (2026-07-21)
+
+`robot_fluid_probe.py --mode tensors` → **`TENSORS_OK`** with `robot_moved=True fluid_moved=True`:
+
+```
+tensors: ArticulationRootAPI prims = ['/World/Robot']
+tensors: articulation view OK — count=1 dofs=9
+tensors: dof_positions (1, 9) max|q|=0.4366
+tensors: JACOBIANS (1, 10, 6, 9) — IK is available
+```
+
+**THE ORDERING RULE (this was the whole trick): physics must be RUNNING before `omni.physics.tensors` views can bind.** Call `physx_sim.simulate()/fetch_results()` a few times FIRST, then `create_simulation_view("torch")` + `create_articulation_view(<ArticulationRootAPI prim path>)`. Creating the view before any step returns **None** (which surfaces later as the misleading `'NoneType' object has no attribute 'count'`). `SimulationContext.reset()` normally performs that start for you — which is exactly why the views appeared to depend on it.
+
+**The resulting M2 stack (no Isaac Lab env, no SimulationContext):**
+| need | solution |
+|---|---|
+| robot + fluid in one scene, two-way coupled | Franka as plain USD + `UsdPhysics.DriveAPI` joint targets, low-level stepping |
+| joint states | `omni.physics.tensors` articulation view (`get_dof_positions`) |
+| **IK** | `get_jacobians()` -> feed Isaac Lab's `DifferentialIKController`, which accepts a Jacobian as input |
+| fluid | `hearth/tasks/pour_cup/fluid.py` (proven recipe) |
+| state machine | `hearth/tasks/pour_cup/pour_controller.py` (dry-run verified) |
+| success / outcome | `pour_success.py` + `classify_pour_episode` (calibrated, fixtures pass) |
+| episode recording | `hearth/data` recorder — works off plain arrays, no env needed |
+
+**Remaining deviation to agree with the user:** without a ManagerBasedEnv there is no event manager, and repo conventions say randomization must go through it. Options: hand-roll per-episode randomization in the runner (documented deviation on the dataset card), or write a thin adapter that reuses the existing event-term functions against our manual scene. Nothing else about the plan changes.
+
+### M2 pour scene BUILT — robot + fluid pouring end-to-end (2026-07-21, instance 146.235.216.74)
+
+`hearth/tasks/pour_cup/pour_scene.py` + `hearth/scripts/run_pour.py`. Franka + 2 registry cups + PBD fluid in ONE PhysX scene: low-level stepping, `omni.physics.tensors` for DOF state/Jacobians, Isaac Lab `DifferentialIKController` for IK (pure math, works with no env), `PourController` for the state machine.
+
+**The maneuver works, verified by cup-pose logging (0 timeouts):**
+
+| step | state | src pos | src tilt | gripper gap |
+|---|---|---|---|---|
+| 0 | HOME | (0.449, -0.119, 0.004) | 0.0 | 0.080 open |
+| 100 | CLOSE | on table | 0.2 | 0.049 closing |
+| 200 | TILT | (0.449, 0.019, 0.033) | 19 | 0.054 held |
+| 300 | HOLD | (0.455, 0.057, 0.193) | 96 | 0.054 held |
+| 500 | RETREAT | (0.448, -0.124, 0.004) | 0.0 | 0.080 released |
+
+**Current gap: 17% transfer (93/552), need >=60%.** Achieved tilt saturates ~105-112 deg against the M1 sweep's **110 deg cliff**, and the TCP misses its commanded pose by ~11 cm at HOLD (pours from ~20 cm up instead of 3 cm above the rim). Diagnosis: differential-IK tracking lag while near wrist limits. Tuning in progress (slower `tilt_rate_dps`, longer hold).
+
+**Verified conventions (kin_probe.py):** dofs [0:7]=arm, [7:9]=fingers; `panda_hand` = link 8 of 11; jacobians are (N,10,6,9) so **jacobian row = link_index - 1** (fixed base drops the root); `get_link_transforms` returns **XYZW** while Isaac Lab wants WXYZ; the tensor API wants its **index tensor on CPU** while data tensors are on GPU.
+
+**Six silent bugs found building this — every one produced plausible-looking behaviour:**
+1. **Unscaled registry cups are physically ungraspable.** The Franka gripper opens 8 cm; cup_0000 is 8.2 cm across at the base. The robot shoved cups across the table instead of grasping. Fix: `cup_scale = 0.65`, matching the lift task's 0.55-0.72. **Our own week-2 note already recorded "cup scale capped at 0.82 — gripper-width collision"; I failed to apply an existing finding.**
+2. **Held-cup feedback loop.** LIFT/TRANSPORT/TILT targets computed from the LIVE cup pose chase the cup being carried (LIFT ran away to z=0.75, TRANSPORT swung to x=-0.49). Fix: freeze cup root + grasp point at CLOSE (`home_src`/`home_pos`) and use them once `state > CLOSE`. Same class as the REPLACE bug caught in the dry run.
+3. **`in_target` against a FIXED origin** silently reads 0 the moment the dynamic target cup is nudged. Now measured against its live pose.
+4. Tensor API index/data device split (above).
+5. Quaternion order XYZW vs WXYZ (above).
+6. **No dome light in the scene** — renders too murky to diagnose from.
+
+**A measurement trap specific to pouring:** `in_target` counts particles inside the target's cavity CYLINDER. While the source cup hovers over the target during HOLD, its still-full contents sit inside that volume and are counted as "in target" — a false positive that vanishes when the arm retreats. Always read the POST-RETREAT value, never the peak. (`spilled=0` alongside a high in_target is the tell: liquid that truly poured and missed would land on the table.)
+
+**Open before M3:** `create_simulation_view("torch")` returned **CPU** tensors — works but check the GPU path for throughput. Multi-env cloning still unverified.
+
+### M2 gate result and a REGRESSION worth remembering (2026-07-21 session 4)
+
+**M2 GATE FAILS: 1/8 cups clear the 60% bar (12.5%)**, config tilt 150 deg / rate 40 dps / hold 3 s / cup_scale 0.65:
+
+| cup | scaled H | handle | transfer | pass |
+|---|---|---|---|---|
+| cup_0000 | 7.9 cm | no | 72% | YES |
+| cup_0001 | 8.7 cm | no | 0% | no |
+| cup_0002 | 8.9 cm | no | 0% | no |
+| cup_0005 | 7.6 cm | yes | 0% | no |
+| cup_0007 | 5.4 cm | no | 50% | no |
+| cup_0010 | 4.4 cm | yes | 0% | no |
+| cup_0012 | 7.0 cm | no | 48% | no |
+| cup_0017 | 5.5 cm | no | 29% | no |
+
+Two failure families, **both already documented in this repo before I wrote the pour grasp**:
+1. **Handled cups: 0%.** A2 righting measured "handled 41% vs handleless 80% — the handle snags the perpendicular grasp", and "handle-aware grasp site" sits on the improvements backlog. Not applied here.
+2. **Tall cups: 0%.** Diagnosed on cup_0002 by pose logging: the gripper LOSES the cup — gap 0.053 (holding) -> **0.000** (closed on nothing) at HOLD, cup left on the table at 80 deg tilt. `GRIPPER_CLOSED_M = 0.0` commands the fingers fully shut, and against a tapered cup grasped high (grasp_axis_frac 0.70) the cup wedges out.
+
+**The regression:** the obvious fix — close onto the cup's own width instead of to zero — **broke the one working cup (72% -> 0%)**. The radius estimate interpolates base->top linearly and ignores `bulge_frac`, so on a convex cup it under-estimates: cup_0000's measured hold gap is **0.054 m** vs **0.048 m** estimated, i.e. the "fix" commanded a ~6 mm over-squeeze and crushed the cup out of the grip — the exact failure it targeted. Reverted; `_grip_closed_m` is kept in `run_pour.py` but **disabled with a warning**. Before re-enabling, model the bulge or probe the actual contact gap at CLOSE rather than predicting it from params.
+
+**Lesson:** the cup registry's params describe an *authored profile*, not the collision width at an arbitrary height. Anything that needs a real width should MEASURE it (gripper gap at contact) instead of deriving it.
+
+### M1 clip: cups interpenetrate — kinematic-kinematic pairs do not collide (user-spotted, 2026-07-21)
+
+In `fluid_sandbox.py` both containers are created by `make_cup_container`, which applies `RigidBodyAPI` + `kinematicEnabled=True` (the pour is a scripted animation). **PhysX generates no contacts between two KINEMATIC bodies**, so the tilted source cup passes straight through the target cup in `media/m1-pour-clip.mp4`.
+
+- **Does not invalidate M1's result:** particle-vs-kinematic collision does work, and whether the fluid pours/pools was the question M1 asked.
+- **Does invalidate the clip as a demo artifact** — do not put it in the viewer or the writeup as-is.
+- **Not present in M2:** `pour_scene.py` builds both cups as DYNAMIC rigid bodies (the robot must actually grasp one), so cup-cup collision is real.
+- **If an M1-style clip is wanted for the writeup:** make the target cup dynamic (or a static collider) rather than kinematic, and re-render.
+
+**Process note:** I reviewed these frames and called the pour "believable" without noticing the interpenetration — checking the fluid and the numbers while not checking the rigid bodies. Same class of miss as the rest of the session: verifying the thing under test and not the surrounding scene.
+
+## 2026-07-22 (session 5) — task split, TASK 2 GATE PASSED, dataset generation
+
+### Task 2 (lift) gate: 7/8 = 87.5% (bar >=60%) — PASSED
+
+Two fixes, both of which had failed in earlier forms:
+
+1. **Force-limit the gripper, do not position-limit it.** `GRIPPER_CLOSED = 0.0` at the stock 200 N finger force wedges tapered cups out of the grip (cup_0002: gap -> 0.000 mid-pour, cup toppled). The "obvious" fix — command a target just inside the cup's width — produces only stiffness x error ~= 4 N, and the cup simply stayed on the table while the arm lifted away (lift_dz 0.000). **The working answer is full close with `set_dof_max_forces` capped at 40 N.**
+2. **Handle-aware grasp yaw.** `meshgen.py` always places the handle at the cup's LOCAL +x, so its world direction is just the cup's yaw. Closing the fingers on the handle-free +-y axis took handled cup_0005 from 0% to lift-success.
+
+Only failure: **cup_0010** (4.4 cm scaled, the smallest) — too short to grasp at `grasp_axis_frac 0.70`; the fingers close on air (gap 0.000, held False).
+
+### Task 3 (pour) still 1/8 — ruled out tonight
+
+Improved qualitatively (cup_0007/0012/0017 now transfer 34-44% instead of 0) but the effective tilt still saturates ~105-112 deg against the 110 deg cliff. **Tested and rejected as fixes:** slower tilt rate (25 dps), longer hold (6 s), higher tilt command (170 deg), higher fill (0.70 and 0.85). The failures are cup-geometry-dependent and we do not yet have the mechanism.
+
+### Per-stage labels must be sampled AT THE STAGE TRANSITION
+
+`lift_success` scored at episode end always reads FALSE: RETREAT reopens the gripper (gap 0.080) and REPLACE puts the cup back (dz 0.000), so end-of-episode readings describe the tidy-up, not the lift. `run_pour.py` now snapshots cup height + grip gap when the controller leaves LIFT. This cost a full 8-cup gate run to discover.
+
+### **Rendering cadence perturbs the physics outcome** (data-quality caveat)
+
+Same seed, same cup (cup_0000, seed 7), only `simulation_app.update()` frequency differs:
+
+| updates per episode | transfer |
+|---|---|
+| ~0 (capture_every 5000) | 69.4% |
+| 325 (capture_every 4) | **0.0%** |
+| 650 (record_every 2) | 67.2% |
+
+So episode outcomes are **not** independent of how often we render. **Not fatal for the dataset** — each episode's label is computed in the same run that produced its frames, so labels and video always agree. But it does mean:
+- **gate numbers measured without rendering do NOT transfer to recorded episodes**; quote them separately
+- any comparison across datasets must hold the render cadence fixed, exactly like the solver settings
+- a demo clip re-rendered at a different cadence may NOT reproduce a recorded episode's outcome — which is why the showcase clip should be built from the RECORDED FRAMES of a successful episode, not from a re-run
+
+### Throughput
+
+Recording costs ~2x sim time (172 s vs 83 s/episode: two 256^2 cameras every other control step). Measured **17 eps/hr with 4 workers + a demo render contending** — the A10 is GPU-bound, so adding workers helps far less than reducing rendered frames. 200 episodes would have been ~12 h; restarted at 150 episodes / 5 workers / 1150 steps.
+
+### Two generation bugs and a gate-vs-pool gap (2026-07-22)
+
+**BUG (cost ~2 h of the night): per-episode processes overwrote each other's data.**
+`run_pour_batch.py` gave each WORKER a record dir, but every episode is its own
+process, so each `EpisodeRecorder` restarted numbering at `episode_000000.npz`
+and overwrote the previous episode — and truncated `episodes.jsonl`, which it
+opens in `"w"` mode. Ten episodes reported `POUR_RECORDED`; four files existed.
+**The pipeline logged success the whole time**, including healthy per-episode
+stats, which is why it survived a spot check. Fix: one record dir per EPISODE
+(`w{n}/ep{i:05d}`), merged afterwards with renumbering
+(`hearth/scripts/merge_intermediates.py`).
+
+**The 8-cup gate overestimated whole-registry performance.**
+
+| stage | 8-cup gate (hand-picked) | 40-cup random pool (dataset) |
+|---|---|---|
+| lift | 87.5% | **61%** |
+| pour | 12.5% | **3%** |
+
+The gate cups were chosen earlier for diagnosis, not sampled from the pool the
+dataset draws on — which includes cups like cup_0010 that cannot be grasped at
+all at `grasp_axis_frac 0.70`. **Quote pool-sampled numbers on the card; a gate
+should sample the population it claims to describe.**
+
+**Throughput reality for M3 sizing.** The A10 runs at 97% GPU with rendering on,
+and multi-process does NOT scale: 4 workers = 17 eps/hr, 5 workers = 11 eps/hr.
+The lever is rendered-frame count, not process count. At 256^2 x 2 cameras,
+~1k episodes is on the order of 14 GPU-hours, not the ~3 h a naive
+multi-process estimate suggests.
+
+## 2026-07-22 (session 6) — SIDE GRASP CRACKS THE POUR + realism port
+
+### The pour task works now: 4/6 cups, up from 1/8
+
+**User's insight, and it was right:** the tilt was being done by the wrong joint.
+With a TOP-DOWN grasp, tilting the cup rotates about a horizontal axis =
+`panda_joint6` (pitch), range ~[-0.02, 3.75] rad, and our start pose leaves only
+~41 deg of headroom — which is exactly why effective tilt pinned at 105-112 deg
+against the ~110 deg cliff no matter what we commanded. **Approaching from the
+SIDE, perpendicular to the pour direction, makes the tilt a ROLL about the
+gripper's own approach axis = `panda_joint7`, ~+-166 deg and symmetric.**
+
+| cup | top-down | side grasp |
+|---|---|---|
+| cup_0000 | 69% | **96.9%** |
+| cup_0001 | 0% | **88.7%** |
+| cup_0002 | 0% | **88.9%** |
+| cup_0007 | 50% | **71.7%** |
+| cup_0005 (handled) | 0% | 0% |
+| cup_0010 (handled) | 0% | 21% |
+
+**LIFT 6/6, POUR 4/6.** Both pour failures are HANDLED cups — they need the
+reorient task (turn the handle away) that does not exist yet. Handleless cups
+pour reliably, so the reel/dataset restricts to them and says so.
+
+**Parameters that mattered** (swept, not guessed):
+* `side_pitch_deg = 40` — the lift task's value. At 15 deg the hand fouls the
+  table, never reaches the grasp point, and closes on air.
+* `side_grasp_frac = 0.50` (mid-body) — 97.4% vs 21.1% at 0.62. Mid-body
+  straddles the widest part so the fingers seat (gap 0.057); higher up they
+  pinch the wall (gap 0.013) and the cup slips out.
+* `pre_grasp_standoff = 0.08`, `timeout_s = 6.0`.
+* **Front-hemisphere approach is mandatory.** `psi +- 90 deg` gives two
+  candidates and one of them points back INTO the robot base — unreachable. The
+  selector now scores front-hemisphere alignment (cos of azimuth) ABOVE handle
+  avoidance, matching the lift task's `side_azimuth_range` of +-1.2 rad about +x.
+
+**A bug worth remembering: CLI defaults silently overrode the dataclass.**
+`run_pour.py` passes `--side_frac`/`--standoff` explicitly into `PourCfg`, so
+editing the dataclass defaults did NOTHING while the argparse defaults still said
+0.62/0.10. An 8-cup gate ran the bad config and looked like a regression of the
+realism port — I nearly blamed the distractor props. Isolating realism on/off
+(identical results) is what cleared it. **If a config is exposed on the CLI, the
+CLI default IS the default.**
+
+### Realism port — it was never the architecture
+
+The white-on-white scene had nothing to do with dropping ManagerBased. I simply
+never dressed the pour scene: the lift/righting look comes from event terms, but
+those are ordinary USD calls underneath (dome texture, material bind, prop
+reference) and need no manager. `add_realism()` in `pour_scene.py` now wires
+kitchen HDRI + PBR floor/table + coloured cups + distractor props straight from
+the NFS assets, and prints a `[hearth] realism wiring: {...}` summary so a
+missing asset fails loudly.
+
+Asset-selection rules copied from the lift task (they encode its visual QA):
+wood sets for the floor; `Tiles*`/`WoodFloor*` excluded from tables; and
+**`Fabric*` sets are TABLECLOTHS, not bare tabletops** — picking one as the table
+is why the tabletop still rendered pale white on the first attempt. Tablecloth is
+now a 0.3-probability randomization axis, matching the lift dataset.
+
+### Instance restore delta — the image driver version VARIES
+
+This image shipped kernel driver **570.148.08**, not the 580 our restore
+hardcodes, so the 580 userspace libs gave
+`NVML_ERROR_LIB_RM_VERSION_MISMATCH` and **no GPU device at all** (Vulkan fell
+back to llvmpipe). Fix: read the major version from `/proc/driver/nvidia/version`
+and install the MATCHING `nvidia-utils/libnvidia-*-{VER}-server`, then
+`nvidia-driver-{VER}-server` + reboot so kernel and userspace agree.
+**The restore must detect the driver version, not hardcode it.**
+
+### ROOT CAUSE FOUND: Kit was stepping physics behind our backs (2026-07-22)
+
+**One setting fixes it:** `carb.settings.get_settings().set("/app/player/playSimulations", False)`.
+
+We drive PhysX manually (`simulate()` + `fetch_results()`), but `simulation_app.update()` — which we must call to drive the render pipeline — **also advances simulations** in Kit's update loop. So every rendered frame injected an EXTRA, uncontrolled physics step on top of ours. More rendering = more spurious steps = a different trajectory.
+
+Verified on cup_0000, fill 0.45, seed 5:
+
+| capture_every | before | after |
+|---|---|---|
+| 100000 (~0 rendered frames) | 96.9% | **96.9%** |
+| 6 (192 rendered frames) | ~52% | **96.9%** |
+
+Bit-identical across render cadences after the fix.
+
+**This RETRACTS the "rendering cadence perturbs outcomes" caveat** written on `DATASET-POUR-CUP.md` and in the session-5 notes. It was never a PBD/solver property — it was a double-stepping bug in our own loop. Consequences:
+* The reel's ~22% success rate was an artifact; the same controller measures 4/6 unrendered and now renders at the same rate.
+* **The shipped `hearth-pour-cup-v0` episodes were recorded WITH this bug** (the recorder calls `simulation_app.update()` every `record_every` steps), so their outcomes are affected and their labels reflect a corrupted trajectory. The dataset needs regenerating; the card must say so.
+* It probably also explains part of the 70.8% audit rejection: extra physics steps between recorded frames make the action/observation stream look inconsistent, which is exactly what `alignment_gripper` flags.
+
+**General lesson:** when you take over stepping from a framework, verify the framework has actually STOPPED stepping. "It renders" and "it does not simulate" are separate guarantees.
+
+### OPEN: particle accounting does not balance — spill labels are not trustworthy (2026-07-22, user-spotted)
+
+User noticed droplets on the table in the reel while `spill_frac` read **0.0% on every episode**. Checking the reel manifest, `transfer + spill` does not sum to 1:
+
+| clip | transfer | spill | UNACCOUNTED |
+|---|---|---|---|
+| clip_000 | 90.9% | 0.0% | **9.1%** |
+| clip_002 | 90.0% | 0.0% | **10.0%** |
+| clip_003 | 94.1% | 0.0% | **5.9%** |
+| clip_005/006/007 | ~99% | 0.0% | ~0.6% |
+
+**Cause:** `spilled()` used a hard cut (z below ~3.6 mm above the table). Particles resting slightly higher — on a tablecloth, on the cup's outer wall, piled on other particles, on a distractor prop — counted as neither transferred nor spilled and vanished from the accounting.
+
+**Consequence:** `transfer_frac` is fine, but **`spill_frac` is not**, and `pour_success` requires `spill <= 15%` — a clause that has therefore never bitten. **The "poured but made a mess" failure mode has been undetectable in every episode we have generated**, including the shipped dataset.
+
+**Fix implemented (UNVALIDATED — needs an instance run):** `classify_particles()` in `fluid.py` puts every particle in exactly one of `in_source` / `in_target` / `on_table` / `elsewhere` and ASSERTS the four sum to N; table contact is proximity-based within the table footprint rather than a hard z cut. Wired into `PourScene.particle_report()` and logged by `run_pour.py` as `PARTICLE_BALANCE`, with the fractions added to `STAGE_RESULT`.
+
+**To check on the next instance session:** run one episode and read `PARTICLE_BALANCE`. If `on_table` is materially non-zero, the old spill labels were wrong and every dataset generated so far needs its spill/outcome labels recomputed (they are derivable from recorded particle counts only if we start recording the full balance per step — currently `extras` records `in_target` and the OLD `spilled` only).
+
+**Also noted by the user:** the procedural registry cups look visibly synthetic next to the distractor props, because the props are NVIDIA's authored, textured `sm_mug_*` assets while our cups are flat-coloured solids of revolution with no surface detail. Worth a texture/material pass on the registry before any showcase work.
+
+## 2026-07-22 (session 7) — scene realism pass + TWO silent scene bugs found
+
+Goal was the user's items 1/4/5 (cup material, scene randomness, fluid colour)
+plus the blocking mass-balance validation. Items 1/4/5 landed, but most of the
+session went on two bugs that only a RENDER could have caught — the numbers were
+perfect throughout both.
+
+### MASS BALANCE VALIDATED — and the old spill metric is confirmed broken
+
+`classify_particles()` ran for the first time. The four buckets sum to N (the
+assert holds). On cup_0000 / fill 0.45 / seed 5:
+
+| | in_source | in_target | on_table | elsewhere |
+|---|---|---|---|---|
+| successful pour | 0 | 603 (97.1%) | **18 (2.9%)** | 0 |
+
+**The old `spilled()` metric reads 0.0% on the same episode.** So the "poured but
+made a mess" failure mode really was undetectable, exactly as suspected.
+
+**But the headline number is NOT pour spill.** Those same 18 particles appear in
+runs where the grasp FAILED and the cup never moved. It is settling loss: a few
+particles are ejected over the rim as the fluid relaxes, before the robot touches
+anything. Consequences:
+
+* A `spill <= 2%` success bar applied to the RAW level would fail 100% of
+  episodes on an artifact, not on behaviour.
+* So spill is now measured as a **DELTA**: `run_pour.py` samples the balance at
+  `--spill_baseline_step` (default 150 — fluid settled, cup untouched) and
+  reports `spill_delta`/`spill_delta_frac`, with `spill_baseline_frac` recorded
+  so a regression in the fill geometry stays visible instead of being absorbed.
+* `wall_hugging` was added to the report to test the competing explanation —
+  that the leftovers were liquid against the cup wall misclassified by the
+  conservative cavity radius. It reads 0, so these are genuinely loose particles.
+
+**Item 3 (tighten spill to <=2%) is still NOT applied.** The measurement is now
+trustworthy, but the thresholds should be set against delta values from a real
+multi-cup batch, not from one cup. That is the next step.
+
+### BUG 1 — distractor props fouled the arm (silent, physics-level)
+
+Raising distractors from 2 to 2-4 turned cup_0000/seed 5 from **97.1% transfer,
+0 timeouts** into a **total grasp failure** (gripper closing on air, 3 timeouts).
+Bisected: `--n_distractors 0 0` passed, legacy-table-with-props failed, so it was
+the props and not the new table geometry.
+
+Repositioning them out of the measured TCP envelope (x in [0.29, 0.46],
+|y| <= 0.17) did NOT fix it — the arm's LINKS sweep far wider than its TCP.
+**Fix: distractors are now visual-only** (`_make_decorative` disables the rigid
+body and the colliders). Nothing in this task needs them dynamic; they are
+camera clutter. Scene dressing can no longer change an outcome.
+
+### BUG 2 — per-prop scale/yaw destroyed the ENTIRE render
+
+Adding `SetScale`/`SetRotate` to the distractors produced a flat teal void: no
+table, no floor, no cups. **The physics was perfect throughout — 98% transfer on
+a pour whose video showed nothing.** That is the whole lesson of this session:
+a green STAGE_RESULT says nothing about the image.
+
+Root cause: the referenced prop asset carries its **own `xformOpOrder`**
+(`[translate, rotateXYZ, scale]`), which composition brings onto our Xform. The
+ops already exist, so `AddTranslateOp` raises outright and layering
+XformCommonAPI scale/rotate on top silently corrupts the transform. Props are
+back to **translate only**. Note prop scale is the same axis week 2 parked after
+the 100x MultiUsd-scale incident — twice now that scaling these props has broken
+something.
+
+Found by bisecting `add_realism` with a new `HEARTH_SKIP=floor,table,cups,props,hdri`
+env switch, which is kept for the next time.
+
+**Retraction:** mid-session I concluded from `ComputeWorldBound` that
+`/World/Table` was a 2x2x2 m cube at the origin (it reports the untransformed
+extent for `Cube` prims). That was wrong — `HEARTH_SKIP=table,cups,props`
+rendered a correctly sized counter. `ComputeWorldBound` is not trustworthy for
+Cube prims here; the render is. `_set_trs` (explicit xform ops) was added while
+chasing this and is harmless, but it fixed nothing.
+
+### Items delivered
+
+* **5 — fluid colour**: `FLUID_COLORS` (8 named drinks, not uniform RGB — a
+  uniform draw reads as paint), sampled per episode, recorded as `fluid_color`.
+  Cup colours are pushed away from the liquid colour so a brown cup of coffee
+  does not read as empty.
+* **1 — ceramic cups**: OmniPBR with `specular_level` and roughness sampled
+  0.10-0.35 instead of a flat matte 0.35. Verified by eye: the cups now carry a
+  specular highlight and read as glazed. They still have simpler geometry than
+  the authored NVIDIA mugs beside them, but the material gap is closed. Option
+  (b) — mixing the NVIDIA mugs in as real cups — was NOT done; they lack the
+  `params.json` (height/radii/wall) the cavity and grasp geometry need.
+* **4 — scene randomness**: full-height counter block + robot pedestal (the old
+  5 cm slab and the robot base visibly floated above the realism floor — the
+  same defect user QA caught on the lift task on 2026-07-15); per-episode key
+  light ported from `lift_cup/events.randomize_key_light` (intensity 5k-80k,
+  3000-7500 K, position jitter); showcase-camera eye AND aim jitter; 2-4 props.
+* **Floor axis was dead**: keyed off `WoodFloor*`, which matches exactly ONE set,
+  so every episode had identical boards. Widened to any `Wood0*`/`Tiles*`.
+* **HDRI pool narrowed to domestic tags** via the manifest (11 of 40) — the
+  "domestic-not-studio" fetch filter had also pulled surgery, gym_entrance,
+  music_hall and an outdoor saloon. The dome is the light as well as the
+  backdrop. `HEARTH_HDRI` now overrides the filter instead of being swallowed by it.
+* **Target cavity fix**: `in_target()` and the mass balance counted arrivals
+  against the SOURCE cup's cavity. The reel deliberately pairs a source with a
+  wider target, so this under-counted transfer. Same-cup runs are unaffected,
+  so no previously reported single-cup number moves.
+
+### Known-imperfect, deliberately left
+
+* The key SphereLight renders as a visible white ball. Authoring
+  `visibleInPrimaryRay` (what Isaac Lab's light spawner writes) is a NO-OP here
+  — tried and the ball stayed. Needs the light kept out of frame instead.
+* `scene_contact_sheet.py`: short runs (30-150 steps) render before materials
+  finish loading, so QA frames must come from real episodes. Its ffmpeg `tile`
+  filter was also wrong (tiles frames of ONE input, not many inputs) — now PIL.
+
+### Reel v2 + item 3 finally unblocked (end of session 7)
+
+**`media/pour-v2/pour-reel-v2.mp4` — 8 clips, 64 s, 512^2.** Drawn from a
+**RANDOM handleless pool, not cherry-picked cups**: 8 kept of 16 = **50%**,
+against the ~25-35% the handoff predicted. 8 distinct source cups. This reel
+needs no "these are cups the controller handles" caveat — the previous one did.
+
+Per-clip (spill is now the DELTA over each episode's own baseline):
+
+| clip | cup | fill | transfer | spill | baseline | fluid |
+|---|---|---|---|---|---|---|
+| 000 | cup_0009 | 0.59 | 92.8% | 7.00% | 0.24% | water_tint |
+| 003 | cup_0062 | 0.74 | 87.7% | 11.54% | 0.64% | orange_juice |
+| 005 | cup_0040 | 0.57 | 89.2% | 0.00% | 3.60% | coffee |
+| 006 | cup_0000 | 0.54 | 97.0% | 0.00% | 3.03% | orange_juice |
+| 009 | cup_0012 | 0.67 | 91.1% | 8.60% | 0.00% | coffee |
+| 011 | cup_0036 | 0.63 | 98.1% | 0.79% | 0.63% | cranberry |
+| 012 | cup_0042 | 0.50 | 97.5% | 0.00% | 2.47% | cranberry |
+| 014 | cup_0031 | 0.64 | 93.8% | 6.25% | 0.00% | espresso |
+
+**The baseline is per-episode, 0.00-3.60%** — it is cup geometry, not a constant,
+which is why subtracting a fixed number would have been wrong too.
+
+**THE SPILL CLAUSE FIRED FOR THE FIRST TIME.** Two episodes cleared the 60%
+transfer bar and still failed: ep007 (cup_0077, 75%) and ep013 (cup_0004, 78%).
+`pour_succeeded` has only two clauses, so both failed on spill > 15%. Under the
+old metric — which read 0.0% on everything — **both would have been labelled
+successful pours**. That is 2 of 16 episodes (12.5%) mislabelled in exactly the
+way the mass-balance work predicted.
+
+**Item 3 APPLIED, set from this data rather than guessed:**
+* `PourSuccessCfg.max_spill` and `StageSuccessCfg.max_spill`: 0.15 -> **0.02**
+* `PourOutcomeCfg.clean_spill_frac = 0.02` (new), `spill_frac` stays 0.15
+* New outcome **`spilled_minor`** for the 2-15% band, + 2 fixtures
+  (`tests/test_pour_outcome.py` now **12/12**)
+
+Effect on the reel above: 4 of the 8 clips carry 6-12% spill, so under the new
+bands they are `spilled_minor`, not clean pours. **The measured pour rate will
+drop, and it should** — the mess was real and previously invisible.
+
+**Also worth chasing: cup_0012 poured 91% at fill 0.666.** The session-6 note
+"cup_0012 fails at every fill" is now wrong, or was fill-limited all along. The
+"cups that never pour" investigation should be re-run against the current code.
+
+### Instance + spend
+
+A10 `138.2.237.143`, ~13:55-16:10 UTC = **~2.25 h ≈ $2.90** at $1.29/h.
+Pre-terminate checklist run (tmux killed, caches re-rsynced to
+`instance-state/`, logs archived to `logs-20260722c/`, reel copied to
+`/lambda/nfs/hearth/media/pour-v2/`), then **TERMINATED via the Lambda API**
+(verified `terminating`).

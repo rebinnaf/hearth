@@ -182,3 +182,102 @@ def classify_righting_episode(
     if timed_out:
         return "stall_timeout", evidence
     return "unknown", evidence
+
+
+# --- pour task (plan-1 Part B, step 6) ------------------------------------
+#
+# Taxonomy: poured / underfilled / spilled / missed_target / dropped_source.
+# Thresholds are calibrated against the M1 sweep (NOTES 2026-07-21 session 3),
+# which measured transfer fractions of 0.55-0.98 across four registry cups with
+# zero spill in every fixed-cup run. A high fixed bar ("must transfer 80%")
+# would therefore label much of the cup registry a failure for reasons of cup
+# geometry rather than robot behaviour, so `poured` sits at 0.60.
+
+POUR_OUTCOMES = (
+    "poured",
+    "underfilled",
+    "spilled_minor",
+    "spilled",
+    "missed_target",
+    "dropped_source",
+    "stall_timeout",
+    "unknown",
+)
+
+
+@dataclass
+class PourOutcomeCfg:
+    poured_frac: float = 0.60      # >= this share of particles in the target
+    underfill_frac: float = 0.15   # below this, essentially nothing arrived
+    # Spill bands. `spilled` stays the clear-failure marker at 15%; `clean_spill`
+    # is the new success ceiling. Both are DELTAS over the pre-pour baseline —
+    # settling alone ejects up to ~3.6% of the liquid before the robot moves, so
+    # a raw-level threshold measures cup geometry, not behaviour.
+    #   <= 2%    clean pour (success)
+    #   2 - 15%  spilled_minor (poured, but made a mess)
+    #   >= 15%   spilled (clear failure)
+    # Set from session-7 reel data: delta spill over 8 successful pours ran
+    # 0.00 / 0.00 / 0.00 / 0.79 / 6.25 / 7.00 / 8.60 / 11.54 %.
+    clean_spill_frac: float = 0.02
+    spill_frac: float = 0.15       # >= this share loose on the table
+    drop_z_m: float = 0.05         # source fell this far below its carry height
+    drop_tilt_deg: float = 75.0    # source lying over at the end = dropped
+    baseline_steps: int = 5
+
+
+def classify_pour_episode(
+    in_target: np.ndarray,       # (T,) particles inside the target cavity
+    spilled: np.ndarray,         # (T,) particles loose on the table
+    n_particles: int,
+    source_pos: np.ndarray,      # (T, 3) source cup root
+    source_quat: np.ndarray,     # (T, 4) wxyz
+    success_latch: bool,
+    timed_out: bool = False,
+    cfg: PourOutcomeCfg | None = None,
+) -> tuple[str, dict]:
+    """Observed outcome for a pour episode.
+
+    Deliberately driven by particle counts and the source-cup pose rather than
+    the controller's state machine, so it can also be run over intermediates
+    without replaying the controller.
+    """
+    cfg = cfg or PourOutcomeCfg()
+    b = cfg.baseline_steps
+    n = max(1, int(n_particles))
+
+    transfer = float(in_target[-1]) / n
+    spill = float(spilled[-1]) / n
+    peak_transfer = float(np.max(in_target)) / n
+    tilt = _tilt_series_deg(source_quat)
+    carry_z = float(source_pos[:b, 2].mean())
+    fell = float(source_pos[-1, 2]) < carry_z - cfg.drop_z_m
+
+    evidence = {
+        "transfer_frac": round(transfer, 4),
+        "spill_frac": round(spill, 4),
+        "peak_transfer_frac": round(peak_transfer, 4),
+        "end_tilt_deg": round(float(tilt[-1]), 1),
+        "max_tilt_deg": round(float(tilt.max()), 1),
+        "source_dz_m": round(float(source_pos[-1, 2]) - carry_z, 4),
+        "n_particles": n,
+    }
+
+    # source cup ended low AND lying over: the robot lost it
+    if fell and float(tilt[-1]) >= cfg.drop_tilt_deg:
+        return "dropped_source", evidence
+    # liquid left the source but did not arrive in the target
+    if transfer < cfg.underfill_frac and spill >= cfg.spill_frac:
+        return "missed_target", evidence
+    if spill >= cfg.spill_frac:
+        return "spilled", evidence
+    if success_latch or transfer >= cfg.poured_frac:
+        # The liquid arrived. Whether that counts as a clean pour now depends on
+        # how much went on the table on the way — a distinction the old code
+        # could not make, because spill was measured with a test that read 0.0%
+        # on every episode ever generated.
+        return ("poured" if spill < cfg.clean_spill_frac else "spilled_minor"), evidence
+    if transfer >= cfg.underfill_frac:
+        return "underfilled", evidence
+    if timed_out:
+        return "stall_timeout", evidence
+    return "unknown", evidence

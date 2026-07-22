@@ -92,6 +92,29 @@ sudo apt-get install -y cmake build-essential
 - Cache restore mapping (names under `/lambda/nfs/hearth/instance-state/`):
   `cache-ov → ~/.cache/ov`, `cache-nvidia → ~/.cache/nvidia`, `dot-nv → ~/.nv`.
 
+## 2026-07-22 image variant — DRIVER VERSION VARIES, detect it
+
+This image shipped kernel driver **570.148.08**, not 580. Installing the
+hardcoded `580-server` userspace libs produced
+`NVML_ERROR_LIB_RM_VERSION_MISMATCH: RM detects a driver/library version
+mismatch`, `No device could be created`, and Vulkan silently falling back to
+`llvmpipe` — i.e. **no GPU at all**, with Isaac reporting "CUDA libs are present,
+but no suitable CUDA GPU was found".
+
+**Restore must DETECT the version:**
+```bash
+VER=$(grep -oE "[0-9]+\.[0-9]+\.[0-9]+" /proc/driver/nvidia/version | head -1 | cut -d. -f1)
+sudo apt-get install -y nvidia-utils-${VER}-server \
+  libnvidia-gl-${VER}-server libnvidia-encode-${VER}-server \
+  libnvidia-decode-${VER}-server libnvidia-fbc1-${VER}-server
+# if apt's userspace minor differs from the loaded kernel module (570.195 vs
+# 570.148), install the full driver and reboot so both agree:
+sudo apt-get install -y nvidia-driver-${VER}-server && sudo reboot
+# verify BEFORE launching anything:
+nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+vulkaninfo --summary | grep deviceName   # must NOT say llvmpipe
+```
+
 ## System graphics libraries — REQUIRED on barebones images
 
 ```bash
