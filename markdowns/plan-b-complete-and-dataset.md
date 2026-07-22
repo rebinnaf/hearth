@@ -88,10 +88,6 @@ the table, so the floor dominates and the HDRI is barely in frame. **Judge by ey
 from `3.037`→`2.0`. Its justification is entirely the OLD top-down saturation
 story, which the side grasp made obsolete: the tilt is now meant to be a ROLL
 about `panda_joint7` (index **[6]**), so index [5] shouldn't need the headroom.
-**Note we never command joints** — the controller commands an EE pose and
-`DifferentialIKController` (DLS) distributes it, so which joints move is the
-solver's choice. The only way to know if index [5] still moves during the tilt is
-to measure.
 **Do:** run side-grasp on cup_0000 seed 5 with `POUR_START_JOINT6 = 3.037` (match
 the lift/right datasets), same everything else. Log the per-DOF trace during TILT
 (add a print of `get_dof_positions()[0]` at the `i % 100` block). If transfer and
