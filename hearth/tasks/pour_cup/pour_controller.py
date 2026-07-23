@@ -45,8 +45,36 @@ REPLACE = 9
 RELEASE = 10
 RETREAT = 11
 
+# REORIENT sub-machine (stage 1). It runs BEFORE the pour states when a handled
+# cup's handle is not already clear of the side-grasp/pour axes: the robot grasps
+# the cup top-down, lifts it a little, twists it about its own vertical axis so
+# the handle points AWAY from the target, sets it down and releases. Then the
+# normal pour sequence (HOME..RETREAT) runs against the re-oriented cup. States
+# are numbered from RO_BASE so they never collide with the pour states, and so the
+# ordering comparisons in the pour path (state > CLOSE, >= TILT, ...) are never
+# tripped while reorienting. NOTE: the reorient path assumes num_envs == 1, which
+# is what the generation pipeline uses (one env per process).
+RO_BASE = 20
+RO_PRE = 20
+RO_DESCEND = 21
+RO_CLOSE = 22
+RO_LIFT = 23
+RO_TWIST = 24
+RO_PLACE = 25
+RO_RELEASE = 26
+RO_RETREAT = 27
+RO_DONE = 28
+
 STATE_NAMES = ["HOME", "PRE_GRASP", "DESCEND", "CLOSE", "LIFT", "TRANSPORT",
                "TILT", "HOLD", "RETURN", "REPLACE", "RELEASE", "RETREAT"]
+
+RO_STATE_NAMES = {RO_PRE: "RO_PRE", RO_DESCEND: "RO_DESCEND", RO_CLOSE: "RO_CLOSE",
+                  RO_LIFT: "RO_LIFT", RO_TWIST: "RO_TWIST", RO_PLACE: "RO_PLACE",
+                  RO_RELEASE: "RO_RELEASE", RO_RETREAT: "RO_RETREAT", RO_DONE: "RO_DONE"}
+
+
+def state_name(s: int) -> str:
+    return RO_STATE_NAMES.get(s, STATE_NAMES[s] if 0 <= s < len(STATE_NAMES) else f"S{s}")
 
 GRIPPER_OPEN = 1.0
 GRIPPER_CLOSE = -1.0
@@ -105,6 +133,15 @@ class PourCfg:
     release_s: float = 0.4
     timeout_s: float = 4.0
 
+    # --- reorient (stage 1) ---
+    reorient_enable: bool = True
+    # only reorient when the handle is more than this far from "away from target"
+    # (handleless cups and already-clear handles skip the whole stage for free)
+    reorient_trigger_deg: float = 45.0
+    reorient_lift: float = 0.06       # clear the table before twisting
+    ro_grasp_frac: float = 0.62       # top-down grasp height on the body
+    ro_twist_rate_dps: float = 90.0   # wrist yaw speed during the twist
+
 
 class PourController:
     """Vectorized pour state machine; one instance drives all envs."""
@@ -128,6 +165,13 @@ class PourController:
         self.home_src = torch.zeros(num_envs, 3, device=device)   # cup ROOT at CLOSE
         self.angle = torch.zeros(num_envs, device=device)  # TILT progress, rad
 
+        # reorient (stage 1) frozen state
+        self.ro_grasp_quat = torch.zeros(num_envs, 4, device=device)  # top-down grasp, at RO_CLOSE
+        self.ro_home_pos = torch.zeros(num_envs, 3, device=device)    # grasp point, at RO_CLOSE
+        self.ro_twist = torch.zeros(num_envs, device=device)          # twist progress, rad
+        self.ro_twist_target = torch.zeros(num_envs, device=device)   # signed twist to apply, rad
+        self.reoriented = torch.zeros(num_envs, dtype=torch.bool, device=device)
+
     def set_cup_meta(self, env_ids, src_heights: torch.Tensor, tgt_heights: torch.Tensor,
                      src_has_handle: torch.Tensor | None = None):
         self.src_height[env_ids] = src_heights
@@ -136,10 +180,47 @@ class PourController:
             self.src_has_handle[env_ids] = src_has_handle
 
     def reset_idx(self, env_ids):
-        self.state[env_ids] = HOME
+        # start in the reorient stage only when it is enabled, the cup has a
+        # handle, and set_reorient_target() decided the handle is not already
+        # clear; otherwise start straight in the pour at HOME.
+        start = torch.where(self.reoriented[env_ids] & self.cfg.reorient_enable,
+                            torch.full_like(self.state[env_ids], RO_PRE),
+                            torch.full_like(self.state[env_ids], HOME))
+        self.state[env_ids] = start
         self.wait[env_ids] = 0.0
         self.timeouts[env_ids] = 0
         self.angle[env_ids] = 0.0
+        self.ro_twist[env_ids] = 0.0
+
+    def set_reorient_target(self, src_quat: torch.Tensor, tgt_pos: torch.Tensor,
+                            src_pos: torch.Tensor):
+        """Decide, per env, whether a reorient is needed and by how much.
+
+        The handle sits at the cup's LOCAL +x, so its world azimuth is the cup
+        yaw. It must end up on the FAR side of where the side grasp approaches
+        from — NOT merely "away from the target". The side grasp comes in
+        perpendicular to the pour (front-hemisphere `approach = psi +- 90 deg`,
+        picking the +x-ish one), and its fingers close on the axis 90 deg off the
+        approach. So a handle sitting "away from the target" (at `psi + 180`) lands
+        right in the finger path. Putting it at `approach + 180` instead keeps it
+        (a) out of the fingers, (b) off the gripper's approach corridor, and (c)
+        ALONG the tilt axis, so it barely moves during the pour. That is the one
+        azimuth clear of all three.
+        """
+        to_tgt = tgt_pos[:, :2] - src_pos[:, :2]
+        psi = torch.atan2(to_tgt[:, 1], to_tgt[:, 0])
+        yaw = torch.atan2(
+            2.0 * (src_quat[:, 0] * src_quat[:, 3] + src_quat[:, 1] * src_quat[:, 2]),
+            1.0 - 2.0 * (src_quat[:, 2] ** 2 + src_quat[:, 3] ** 2))
+        # front-hemisphere side-grasp approach azimuth (mirror _compute_pour)
+        cand = torch.stack([psi + math.pi / 2, psi - math.pi / 2], dim=-1)
+        approach = cand.gather(-1, torch.cos(cand).argmax(dim=-1, keepdim=True)).squeeze(-1)
+        target_az = approach + math.pi                 # handle to the far side of the grasp
+        delta = torch.atan2(torch.sin(target_az - yaw), torch.cos(target_az - yaw))
+        needs = self.src_has_handle & (delta.abs() > math.radians(self.cfg.reorient_trigger_deg))
+        self.reoriented = needs
+        self.ro_twist_target = torch.where(needs, delta, torch.zeros_like(delta))
+        return needs
 
     def strategy_params(self, env_id: int) -> dict:
         return {
@@ -205,7 +286,124 @@ class PourController:
         quat = quat_mul(quat_from_angle_axis(theta, axis), self.grasp_quat)
         return ee, quat
 
-    def compute(
+    def compute(self, ee_pos, src_pos, src_quat, tgt_pos):
+        """Dispatch to the reorient sub-machine or the pour, by current state.
+
+        Reorient states are numbered from RO_BASE, so a single check on env 0's
+        state routes the whole call (num_envs == 1 in the generation pipeline).
+        """
+        if int(self.state[0]) >= RO_BASE:
+            return self.compute_reorient(ee_pos, src_pos, src_quat, tgt_pos)
+        return self._compute_pour(ee_pos, src_pos, src_quat, tgt_pos)
+
+    def compute_reorient(
+        self,
+        ee_pos: torch.Tensor,
+        src_pos: torch.Tensor,
+        src_quat: torch.Tensor,
+        tgt_pos: torch.Tensor,
+    ) -> torch.Tensor:
+        """Stage 1: grasp top-down, lift, twist the cup about its own vertical
+        axis so the handle points away from the target, set down, release.
+
+        A two-finger top-down grasp straddles the cup, so the TCP sits on the
+        cup's CENTRAL vertical axis — twisting the gripper about world-z therefore
+        spins the cup about its own axis without translating it.
+        """
+        cfg = self.cfg
+        n = self.num_envs
+        z_hat = torch.tensor([0.0, 0.0, 1.0], device=self.device).expand(n, 3)
+
+        # top-down grasp yaw on the handle-FREE axis (cup yaw +- 90 deg); pick the
+        # front-reachable finger axis
+        yaw = torch.atan2(
+            2.0 * (src_quat[:, 0] * src_quat[:, 3] + src_quat[:, 1] * src_quat[:, 2]),
+            1.0 - 2.0 * (src_quat[:, 2] ** 2 + src_quat[:, 3] ** 2))
+        cand = torch.stack([yaw + math.pi / 2, yaw - math.pi / 2], dim=-1)
+        pick = torch.cos(cand).argmax(dim=-1)
+        grasp_yaw = cand.gather(-1, pick.unsqueeze(-1)).squeeze(-1)
+        half = 0.5 * grasp_yaw
+        zeros = torch.zeros_like(half)
+        live_quat = torch.stack([zeros, torch.cos(half), torch.sin(half), zeros], dim=-1)
+
+        # grasp point on the central axis; frozen at RO_CLOSE (cup then follows EE)
+        root_offset = (cfg.ro_grasp_frac - cfg.cup_origin_frac) * self.src_height
+        held = (self.state > RO_CLOSE).unsqueeze(-1)
+        grasp_pos = torch.where(held, self.ro_home_pos,
+                                src_pos + z_hat * root_offset.unsqueeze(-1))
+        pre_pos = grasp_pos + z_hat * cfg.pre_grasp_standoff
+        lift_pos = torch.where(held, self.ro_home_pos, grasp_pos) + z_hat * cfg.reorient_lift
+        place_pos = self.ro_home_pos                         # set back where grasped
+        retreat_pos = self.ro_home_pos + z_hat * cfg.pre_grasp_standoff
+
+        # twist progress: ramp ro_twist toward ro_twist_target during RO_TWIST
+        twisting = (self.state == RO_TWIST)
+        step = math.radians(cfg.ro_twist_rate_dps) * self.dt * torch.sign(self.ro_twist_target)
+        self.ro_twist = torch.where(twisting, self.ro_twist + step, self.ro_twist)
+        self.ro_twist = torch.where(
+            self.ro_twist_target >= 0,
+            torch.minimum(self.ro_twist, self.ro_twist_target),
+            torch.maximum(self.ro_twist, self.ro_twist_target))
+
+        # orientation: live top-down before CLOSE, frozen after; twist about world-z
+        base_quat = torch.where((self.state <= RO_CLOSE).unsqueeze(-1),
+                                live_quat, self.ro_grasp_quat)
+        quat = quat_mul(quat_from_angle_axis(self.ro_twist, z_hat), base_quat)
+
+        gripper = torch.where(
+            (self.state >= RO_CLOSE) & (self.state <= RO_PLACE),
+            torch.full_like(self.wait, GRIPPER_CLOSE),
+            torch.full_like(self.wait, GRIPPER_OPEN))
+
+        target = torch.where(
+            (self.state == RO_PRE).unsqueeze(-1), pre_pos,
+            torch.where(
+                ((self.state == RO_DESCEND) | (self.state == RO_CLOSE)).unsqueeze(-1), grasp_pos,
+                torch.where(
+                    ((self.state == RO_LIFT) | (self.state == RO_TWIST)).unsqueeze(-1), lift_pos,
+                    torch.where(
+                        ((self.state == RO_PLACE) | (self.state == RO_RELEASE)).unsqueeze(-1),
+                        place_pos, retreat_pos))))
+
+        # transitions
+        self.wait += self.dt
+        arrived = torch.linalg.norm(ee_pos - target, dim=-1) < cfg.position_threshold
+        timed_out = self.wait > cfg.timeout_s
+        twist_done = (self.ro_twist - self.ro_twist_target).abs() < 1e-3
+
+        advance = torch.zeros_like(arrived)
+        advance |= (self.state == RO_PRE) & arrived & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == RO_DESCEND) & arrived & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == RO_CLOSE) & (self.wait >= cfg.close_s)
+        advance |= (self.state == RO_LIFT) & arrived & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == RO_TWIST) & twist_done & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == RO_PLACE) & arrived & (self.wait >= cfg.dwell_s)
+        advance |= (self.state == RO_RELEASE) & (self.wait >= cfg.release_s)
+        advance |= (self.state == RO_RETREAT) & arrived & (self.wait >= cfg.dwell_s)
+        hit_timeout = timed_out & ~advance
+        self.timeouts += hit_timeout.long()
+        if hit_timeout.any():
+            self.timeouts_by_state += torch.bincount(
+                self.state[hit_timeout].clamp(max=len(STATE_NAMES) - 1), minlength=len(STATE_NAMES))
+        advance |= hit_timeout
+
+        leaving_close = advance & (self.state == RO_CLOSE)
+        if leaving_close.any():
+            self.ro_grasp_quat[leaving_close] = live_quat[leaving_close]
+            self.ro_home_pos[leaving_close] = grasp_pos[leaving_close]
+
+        nxt = torch.where(advance, self.state + 1, self.state)
+        # hand off to the pour: RO_RETREAT -> RO_DONE becomes HOME, and the pour
+        # machine starts fresh (its grasp re-freezes against the re-oriented cup)
+        done = nxt >= RO_DONE
+        if done.any():
+            nxt[done] = HOME
+        self.state = nxt
+        self.wait = torch.where(advance, torch.zeros_like(self.wait), self.wait)
+
+        return torch.cat([target, quat, gripper.unsqueeze(-1)], dim=-1)
+
+    def _compute_pour(
         self,
         ee_pos: torch.Tensor,     # (N, 3) env-local end-effector position
         src_pos: torch.Tensor,    # (N, 3) source cup root

@@ -13,6 +13,7 @@ hand-rolled) is a one-function change, not an architectural one.
 """
 
 import argparse
+import os
 
 from isaaclab.app import AppLauncher
 
@@ -59,6 +60,24 @@ parser.add_argument("--record_every", type=int, default=2,
                     help="control steps per recorded frame (2 = 30 fps at a 60 Hz control rate)")
 parser.add_argument("--grip_force", type=float, default=40.0,
                     help="finger max force (N). 200 = Isaac Lab default, ejects tapered cups")
+parser.add_argument("--no_task_rand", action="store_true",
+                    help="freeze the Phase-3 task axes (pose/scale/mass/friction/cam) at "
+                         "their known-good gate values — use for reproducible A/B gates")
+parser.add_argument("--fixed_geometry", action="store_true",
+                    help="freeze ONLY the cup pose/scale/yaw at the tuned values (the pour "
+                         "controller saturates joint6 when the tilt geometry deviates — "
+                         "session 8), while still randomizing the SAFE task axes "
+                         "(mass/friction/camera) plus fill/fluid/appearance/cup-identity. "
+                         "This is the dataset-generation setting.")
+parser.add_argument("--source_yaw", type=float, default=None,
+                    help="force the source cup yaw (rad), overriding sampling — for "
+                         "diagnosing handle placement")
+parser.add_argument("--no_reorient", action="store_true",
+                    help="disable the stage-1 reorient even for handled cups")
+parser.add_argument("--posture_gain", type=float, default=1.0,
+                    help="null-space posture bias toward the rest pose (0 = off). Keeps "
+                         "joint6 off its 215-deg limit under task randomization, the "
+                         "dominant pour-miss failure mode (NOTES item 6)")
 parser.add_argument("--squeeze", type=float, default=0.004,
                     help="hold this much inside the measured contact gap (m)")
 AppLauncher.add_app_launcher_args(parser)
@@ -98,6 +117,9 @@ import json
 
 from hearth.tasks.pour_cup.fluid import FLUID_COLORS, sample_fluid_color
 from hearth.tasks.pour_cup.pour_controller import LIFT as LIFT_STATE
+from hearth.tasks.pour_cup.pour_controller import TILT as TILT_STATE
+from hearth.tasks.pour_cup.pour_controller import HOLD as HOLD_STATE
+from hearth.tasks.pour_cup.pour_controller import RO_BASE, state_name
 from hearth.tasks.pour_cup.pour_controller import STATE_NAMES, PourCfg, PourController
 from hearth.tasks.pour_cup.stages import lift_succeeded, pour_succeeded
 from hearth.tasks.pour_cup.pour_scene import (
@@ -143,6 +165,63 @@ def main():
         fluid_name, fluid_rgb = args.fluid_color, FLUID_COLORS[args.fluid_color]
     else:
         fluid_name, fluid_rgb = sample_fluid_color(rng)
+
+    # --- Phase 3: task-fidelity randomization (the axes that change the TASK, not
+    # just the look). Every appearance axis was already randomized; cup pose,
+    # scale, mass, friction and the dataset cameras were FIXED, so a policy would
+    # generalize over wallpaper but not over where the cup is or how big it is.
+    # Ranges mirror lift_cup/randomization.py. Sampled from the SAME seeded rng so
+    # a batch seed fully determines the episode; --no_task_rand freezes them for
+    # reproducible gates. Base poses keep the source graspable and the target
+    # under the pour arc; jitter is small so the grasp geometry stays reachable.
+    # Pose randomization is COHERENT, not independent-per-cup. Jittering the
+    # source and target each by +-0.03 changes the source->target vector by up to
+    # ~+-25 deg in direction and ~+-25% in distance, which flips the DLS-IK branch
+    # during the tilt: joint6 climbs into its 215-deg limit, the effective tilt
+    # saturates below the ~110-deg pour cliff and the liquid misses the target
+    # (verified session 8 — the dominant failure). Instead translate the whole
+    # PAIR around the counter and vary the pour axis only slightly, preserving the
+    # 0.24 m separation and near-+y direction the pour is tuned for. This is also
+    # the physically sensible model — you place a pour SETUP somewhere on the
+    # counter, you do not scatter the two cups independently.
+    import math as _math
+    if args.no_task_rand:
+        src_xy, tgt_xy = (0.45, -0.12), (0.45, 0.12)
+        src_yaw, cup_scale = 0.0, 0.65
+        cup_mass, stat_fric, dyn_fric = 0.3, 1.0, 0.8
+    elif args.fixed_geometry:
+        # Geometry frozen at the tuned config (the pour only reliably completes
+        # here); SAFE physics axes still randomized so the set is not monotone.
+        # source YAW IS randomized: it is cosmetic for handleless cups (solids of
+        # revolution) and, for handled cups, the reorient stage turns the handle
+        # to the clear side before the pour — so a random initial handle position
+        # is realistic AND exercises the reorient.
+        src_xy, tgt_xy = (0.45, -0.12), (0.45, 0.12)
+        cup_scale = 0.65
+        src_yaw = float(rng.uniform(-_math.pi, _math.pi))
+        cup_mass = float(rng.uniform(0.25, 0.40))     # narrow: grasp is 40 N force-limited
+        stat_fric = float(rng.uniform(0.9, 1.15))
+        dyn_fric = float(rng.uniform(0.7, 0.95))
+    else:
+        cx = 0.45 + float(rng.uniform(-0.04, 0.04))
+        cy = 0.0 + float(rng.uniform(-0.03, 0.03))
+        sep = 0.12                                    # fixed half-separation (0.24 m apart)
+        ang = _math.pi / 2 + float(rng.uniform(-0.17, 0.17))   # pour axis ~+y, +-10 deg
+        dx, dy = sep * _math.cos(ang), sep * _math.sin(ang)
+        src_xy = (cx - dx, cy - dy)
+        tgt_xy = (cx + dx, cy + dy)
+        src_yaw = float(rng.uniform(-0.5, 0.5))       # rad; grasp is yaw-aware
+        cup_scale = float(rng.uniform(0.55, 0.72))
+        cup_mass = float(rng.uniform(0.2, 0.5))
+        stat_fric = float(rng.uniform(0.7, 1.3))
+        dyn_fric = float(rng.uniform(0.5, 1.1))
+    if args.source_yaw is not None:
+        src_yaw = float(args.source_yaw)               # diagnostic override
+    print(f"[run_pour] task_rand src_xy={tuple(round(v,3) for v in src_xy)} "
+          f"tgt_xy={tuple(round(v,3) for v in tgt_xy)} yaw={src_yaw:.2f} "
+          f"scale={cup_scale:.3f} mass={cup_mass:.3f} "
+          f"fric=({stat_fric:.2f},{dyn_fric:.2f})", flush=True)
+
     scene_cfg = PourSceneCfg(
         fill_frac=fill,
         realism=not args.no_realism,
@@ -155,6 +234,13 @@ def main():
         floor_drop=args.table_depth,
         pedestal=not args.no_pedestal,
         n_distractors=tuple(args.n_distractors),
+        source_xy=src_xy,
+        target_xy=tgt_xy,
+        source_yaw=src_yaw,
+        cup_scale=cup_scale,
+        cup_mass_kg=cup_mass,
+        static_friction=stat_fric,
+        dynamic_friction=dyn_fric,
     )
     scene_cfg.fluid.color = fluid_rgb
     print(f"[run_pour] fluid = {fluid_name} {tuple(round(c, 3) for c in fluid_rgb)}", flush=True)
@@ -185,6 +271,15 @@ def main():
                                   timeout_s=args.timeout_s),
                           num_envs=1, dt=1.0 / 60.0, device=dev)
 
+    # rest pose for the null-space posture term (7 arm joints; joint6 uses the
+    # pour start value, not the lift default — see POUR_START_JOINT6)
+    from hearth.tasks.pour_cup.pour_scene import DEFAULT_JOINT_POS, POUR_START_JOINT6
+    q_rest = torch.tensor(
+        [[POUR_START_JOINT6 if nm == "panda_joint6" else v
+          for nm, v in DEFAULT_JOINT_POS.items()]], device=dev)  # (1, 7)
+    _I7 = torch.eye(7, device=dev)
+    _I6 = torch.eye(6, device=dev)
+
     src_h = torch.tensor([_cup_h(args.source_cup, scene_cfg.cup_scale)], device=dev)
     tgt_h = torch.tensor([_cup_h(args.target_cup, scene_cfg.cup_scale)], device=dev)
     src_handle = torch.tensor([bool(_cup_params(args.source_cup).get("has_handle", False))],
@@ -193,6 +288,21 @@ def main():
     print(f"[run_pour] source cup has_handle={bool(src_handle[0])} "
           f"handle_aware={ctrl.cfg.handle_aware}", flush=True)
     ctrl.grasp_quat[:] = q0  # sensible default until CLOSE freezes the real one
+
+    # Stage 1 REORIENT: read the settled cup pose and decide whether the handle
+    # must be turned away from the target before the pour. Handleless cups and
+    # already-clear handles skip the stage (start straight at HOME).
+    ctrl.cfg.reorient_enable = not args.no_reorient
+    _sp0, _sq0 = scene.body_pose("/World/SourceCup")
+    _tp0, _ = scene.body_pose("/World/TargetCup")
+    _needs = ctrl.set_reorient_target(
+        torch.tensor(_sq0, device=dev).unsqueeze(0),
+        torch.tensor(_tp0, device=dev).unsqueeze(0),
+        torch.tensor(_sp0, device=dev).unsqueeze(0))
+    ctrl.reset_idx(torch.tensor([0], device=dev))
+    print(f"[run_pour] reorient: needs={bool(_needs[0])} "
+          f"twist={float(np.degrees(ctrl.ro_twist_target[0])):.1f} deg "
+          f"start={state_name(int(ctrl.state[0]))}", flush=True)
 
     print(f"POUR_SCENE_READY particles={scene.n_particles} "
           f"tcp={np.round(tcp0[0].cpu().numpy(), 3).tolist()} "
@@ -206,13 +316,19 @@ def main():
     # identically and the reel read as one long shot of the same rig. Jitter the
     # eye AND the aim point (aim jitter is what changes the framing; moving only
     # the eye while still looking at a fixed point barely reads on camera).
+    # Phase 1a: the cam used to aim at z=0.1 (the tabletop), so it looked steeply
+    # DOWN and the floor filled the frame while the kitchen HDRI was a thin strip.
+    # Lower the eye a touch and raise the aim to counter height (~0.32) so the view
+    # is nearer horizontal: the pour sits in the lower-middle and the backdrop
+    # fills the upper frame. HEARTH_CAM_AIM_Z tunes it by eye without a reinstall.
     _cj = args.cam_jitter
-    _eye = (1.5 + float(rng.uniform(-0.18, 0.18)) * _cj,
-            -1.2 + float(rng.uniform(-0.18, 0.18)) * _cj,
-            1.0 + float(rng.uniform(-0.10, 0.10)) * _cj)
+    _aim_z = float(os.environ.get("HEARTH_CAM_AIM_Z", "0.32"))
+    _eye = (1.45 + float(rng.uniform(-0.18, 0.18)) * _cj,
+            -1.15 + float(rng.uniform(-0.18, 0.18)) * _cj,
+            0.82 + float(rng.uniform(-0.08, 0.08)) * _cj)
     _aim = (0.45 + float(rng.uniform(-0.05, 0.05)) * _cj,
             0.0 + float(rng.uniform(-0.05, 0.05)) * _cj,
-            0.1 + float(rng.uniform(-0.03, 0.03)) * _cj)
+            _aim_z + float(rng.uniform(-0.03, 0.03)) * _cj)
     print(f"[run_pour] showcase cam eye={tuple(round(v, 3) for v in _eye)} "
           f"aim={tuple(round(v, 3) for v in _aim)}", flush=True)
     cam = rep.create.camera(position=_eye, look_at=_aim)
@@ -227,7 +343,16 @@ def main():
         from hearth.data.recorder import EpisodeRecorder
 
         res = (args.cam_res, args.cam_res)
-        front = rep.create.camera(position=(1.05, -0.75, 0.72), look_at=(0.45, 0.0, 0.10))
+        # Phase 3: jitter the DATASET cameras too. They were bolted to one pose,
+        # so every training frame framed the scene identically — a policy would
+        # overfit the exact viewpoint. Ranges match lift_cup (RandomizationCfg
+        # cam_pos_jitter_m 0.03, cam_rot_jitter_deg 3.0). --no_task_rand freezes.
+        _cjit = 0.0 if args.no_task_rand else 1.0
+        _fj = rng.uniform(-0.03, 0.03, size=3) * _cjit
+        _fa = rng.uniform(-0.02, 0.02, size=3) * _cjit
+        front = rep.create.camera(
+            position=(1.05 + float(_fj[0]), -0.75 + float(_fj[1]), 0.72 + float(_fj[2])),
+            look_at=(0.45 + float(_fa[0]), 0.0 + float(_fa[1]), 0.10 + float(_fa[2])))
         rp_front = rep.create.render_product(front, res)
         a_front = rep.AnnotatorRegistry.get_annotator("rgb")
         a_front.attach(rp_front)
@@ -239,8 +364,13 @@ def main():
         # (0,0,0.05) sits BETWEEN the fingers and films gripper interior — the
         # audit flagged 83-87% identical frames on every episode. Mount it behind
         # and to one side, looking forward past the fingers at the grasp point.
-        _UG.XformCommonAPI(wc).SetTranslate(Gf.Vec3d(0.0, -0.09, -0.05))
-        _UG.XformCommonAPI(wc).SetRotate(Gf.Vec3f(-25.0, 180.0, 0.0))
+        # Small mount jitter so the wrist view varies episode-to-episode too.
+        _wj = rng.uniform(-0.01, 0.01, size=3) * _cjit
+        _wr = rng.uniform(-3.0, 3.0, size=3) * _cjit
+        _UG.XformCommonAPI(wc).SetTranslate(
+            Gf.Vec3d(0.0 + float(_wj[0]), -0.09 + float(_wj[1]), -0.05 + float(_wj[2])))
+        _UG.XformCommonAPI(wc).SetRotate(
+            Gf.Vec3f(-25.0 + float(_wr[0]), 180.0 + float(_wr[1]), 0.0 + float(_wr[2])))
         rp_wrist = rep.create.render_product(wrist_path, res)
         a_wrist = rep.AnnotatorRegistry.get_annotator("rgb")
         a_wrist.attach(rp_wrist)
@@ -265,12 +395,40 @@ def main():
     contact_gap = [0.0]   # latched finger gap at first contact with the cup
     last_gap = [1.0]
     stall_n = [0]
+    homing = [0]          # steps left in the smooth arm-home after a reorient
 
     off = torch.tensor(scene_cfg_tcp, device=dev).unsqueeze(0)
     for i in range(args.steps):
         tcp, ee_quat, jac, q_arm = scene.ee_state()
         sp, sq = scene.body_pose("/World/SourceCup")
         tp, _ = scene.body_pose("/World/TargetCup")
+        # Smooth arm-home between the reorient stage and the pour. The pour's IK
+        # misbehaves if it starts the tilt from the contorted post-reorient
+        # posture, so drive the arm back to the pour rest pose over a window of
+        # steps (NOT a teleport — that would spike the audit's EE-step check).
+        # The controller stays frozen at HOME here, whose action echoes the
+        # current EE pose, so recorded frames stay alignment-clean.
+        if homing[0] > 0:
+            homing[0] -= 1
+            scene.set_targets(q_rest[0], GRIPPER_OPEN)
+            if recorder is not None and i % args.record_every == 0:
+                simulation_app.update()
+                f_im, w_im = a_front.get_data(), a_wrist.get_data()
+                if f_im is not None and getattr(f_im, "size", 0) and w_im is not None:
+                    q_all = scene.art_view.get_dof_positions()[0].cpu().numpy()
+                    st = np.concatenate([q_all, tcp[0].cpu().numpy(),
+                                         ee_quat[0].cpu().numpy()]).astype(np.float32)
+                    hold = np.concatenate([tcp[0].cpu().numpy(), ee_quat[0].cpu().numpy(),
+                                           [1.0]]).astype(np.float32)   # HOME hold, gripper open
+                    recorder.add_frames(
+                        rgb={"front": np.asarray(f_im)[None, :, :, :3].astype(np.uint8),
+                             "wrist": np.asarray(w_im)[None, :, :, :3].astype(np.uint8)},
+                        state=st[None, :], action=hold[None, :],
+                        extras={"ctrl_state": np.array([0], dtype=np.int64),
+                                "in_target": np.array([scene.in_target()], dtype=np.int64),
+                                "spilled": np.array([scene.spilled()], dtype=np.int64)})
+            scene.step(args.substeps)
+            continue
         src_pos = torch.tensor(sp, device=dev).unsqueeze(0)
         src_quat = torch.tensor(sq, device=dev).unsqueeze(0)
         tgt_pos = torch.tensor(tp, device=dev).unsqueeze(0)
@@ -281,6 +439,22 @@ def main():
         des_hand = des_tcp - quat_apply(des_quat, off)
         ik.set_command(torch.cat([des_hand, des_quat], dim=-1))
         q_des = ik.compute(tcp - quat_apply(ee_quat, off), ee_quat, jac, q_arm)
+        # Null-space posture bias, ACTIVE ONLY DURING TILT/HOLD. The DLS IK has no
+        # redundancy resolution, so the Franka's 1 extra DOF drifts — under task
+        # randomization it drifts joint6 UP into its 215-deg limit during the tilt,
+        # saturating the effective pour angle below the ~110-deg cliff so the
+        # liquid misses the target (the dominant Phase-3 failure). Project a pull
+        # toward the rest pose into the Jacobian null space (I - J+ J): it nudges
+        # the redundant DOF back toward nominal WITHOUT moving the commanded EE
+        # pose. Gated to TILT/HOLD because during the REACH the arm is far from
+        # rest by design, and biasing there fights the grasp (seed 5: 3 timeouts).
+        if args.posture_gain > 0.0 and int(ctrl.state[0]) in (TILT_STATE, HOLD_STATE):
+            J = jac[0]                                   # (6, 7)
+            Jt = J.transpose(0, 1)
+            Jpinv = Jt @ torch.linalg.inv(J @ Jt + 1e-4 * _I6)   # (7, 6)
+            Nproj = _I7 - Jpinv @ J                      # (7, 7)
+            q_bias = Nproj @ (args.posture_gain * (q_rest[0] - q_arm[0]))
+            q_des = q_des + q_bias.unsqueeze(0)
         # Gripper close target, measured rather than predicted.
         # Commanding fully-shut squeezes tapered cups until they wedge out
         # (cup_0002: gap -> 0.000 mid-pour, cup dropped). Predicting the cup
@@ -336,8 +510,18 @@ def main():
             print(f"SPILL_BASELINE step={i} " + json.dumps(bal_baseline[0]), flush=True)
 
         st_now = int(ctrl.state[0])
-        if prev_state[0] <= LIFT_STATE < st_now and not lift_snap:
+        if prev_state[0] >= RO_BASE > st_now:
+            # reorient just handed off to the pour. The arm is left in whatever
+            # posture the reorient ended in, and starting the pour's IK from there
+            # sends the tilt into a bad branch (the cup gets flung off). The cup is
+            # already placed and released, so smoothly drive the arm back to the
+            # clean pour start pose (handled at the top of the loop) before the
+            # pour proceeds — the same configuration the handleless pours use.
+            homing[0] = 70
+            print(f"[run_pour] reorient->pour: smooth home ({homing[0]} steps) at step {i}", flush=True)
+        if prev_state[0] <= LIFT_STATE < st_now < RO_BASE and not lift_snap:
             # end of the LIFT stage: this is where lift success must be judged,
+            # (< RO_BASE so the init(0)->reorient(20) jump does not trip it)
             # NOT at episode end (RETREAT reopens the gripper and REPLACE puts
             # the cup back, so end-of-episode readings always look like failure)
             lift_snap["cup_z"] = float(scene.body_pose("/World/SourceCup")[0][2])
@@ -359,12 +543,22 @@ def main():
         if i % 100 == 0:
             # is the cup actually IN THE HAND? if src stays put while tcp moves,
             # the grasp failed and everything downstream is meaningless
-            grip_gap = float(scene.art_view.get_dof_positions()[0, 7]) * 2
+            _q = scene.art_view.get_dof_positions()[0]
+            grip_gap = float(_q[7]) * 2
             tilt = float(np.degrees(np.arccos(np.clip(
                 1.0 - 2.0 * (sq[1] ** 2 + sq[2] ** 2), -1.0, 1.0))))
-            print(f"  step {i:4d}: state={STATE_NAMES[int(ctrl.state[0])]:10s} "
+            # Phase 1b: joints 6 (idx 5) and 7 (idx 6) in degrees. With the side
+            # grasp the tilt should be a joint7 ROLL; if joint6 is NOT pinned near
+            # its limit during TILT, the POUR_START_JOINT6 override is vestigial.
+            j6 = float(np.degrees(_q[5].cpu()))
+            j7 = float(np.degrees(_q[6].cpu()))
+            cyaw = float(np.degrees(np.arctan2(
+                2.0 * (sq[0] * sq[3] + sq[1] * sq[2]),
+                1.0 - 2.0 * (sq[2] ** 2 + sq[3] ** 2))))
+            print(f"  step {i:4d}: state={state_name(int(ctrl.state[0])):10s} "
                   f"tcp={np.round(tcp[0].cpu().numpy(), 3).tolist()} "
-                  f"src={np.round(sp, 3).tolist()} src_tilt={tilt:5.1f} "
+                  f"src={np.round(sp, 3).tolist()} src_tilt={tilt:5.1f} cyaw={cyaw:6.1f} "
+                  f"j6={j6:6.1f} j7={j7:6.1f} "
                   f"gap={grip_gap:.3f} in_tgt={scene.in_target():4d} "
                   f"spill={scene.spilled():4d}", flush=True)
 
@@ -394,6 +588,8 @@ def main():
         "seed": args.seed, "fill_frac": round(fill, 3),
         "fluid_color": fluid_name,
         "source_cup": Path(args.source_cup).parent.name,
+        "cup_scale": round(cup_scale, 3), "cup_mass_kg": round(cup_mass, 3),
+        "src_yaw": round(src_yaw, 2), "dyn_fric": round(dyn_fric, 2),
         "has_handle": bool(src_handle[0]),
         "lift_success": lift_ok, **lift_ev,
         "pour_success": pour_ok, **pour_ev,
@@ -405,18 +601,32 @@ def main():
             "fluid_color": fluid_name, "fluid_rgb": [round(c, 3) for c in fluid_rgb],
             "source_cup": Path(args.source_cup).parent.name,
             "target_cup": Path(args.target_cup).parent.name,
-            "has_handle": bool(src_handle[0]), "cup_scale": scene_cfg.cup_scale,
+            "has_handle": bool(src_handle[0]), "cup_scale": round(scene_cfg.cup_scale, 3),
+            # Phase 3 task-fidelity axes, recorded so the set is filterable by them
+            "source_xy": [round(v, 3) for v in src_xy],
+            "target_xy": [round(v, 3) for v in tgt_xy],
+            "source_yaw": round(src_yaw, 3), "cup_mass_kg": round(cup_mass, 3),
+            "static_friction": round(stat_fric, 3), "dynamic_friction": round(dyn_fric, 3),
+            "task_rand": not args.no_task_rand,
             "tilt_deg": args.tilt_deg, "tilt_rate_dps": args.tilt_rate,
             "hold_s": args.hold_s, "substeps": args.substeps,
             "n_particles": scene.n_particles,
             "lift_success": bool(lift_ok), "pour_success": bool(pour_ok),
             **lift_ev, **pour_ev, "timeouts": int(ctrl.timeouts[0]),
+            # full end-of-episode particle balance so the spill/outcome labels are
+            # reconstructable offline if the bands change (Phase 4 item 2). The
+            # per-step balance is too costly (classify every frame); the final
+            # counts + the pre-pour baseline are enough to recompute the delta.
+            "bal_in_source": bal["in_source"], "bal_in_target": bal["in_target"],
+            "bal_on_table": bal["on_table"], "bal_elsewhere": bal["elsewhere"],
+            "spill_baseline_n": bal["spill_baseline"], "spill_delta_n": bal["spill_delta"],
+            "spill_delta_frac": bal["spill_delta_frac"], "posture_gain": args.posture_gain,
         })
         recorder.close()
         print(f"POUR_RECORDED dir={args.record}", flush=True)
 
     print(f"POUR_TIMING sim_seconds={time.time() - _t0:.1f} steps={args.steps}", flush=True)
-    print(f"POUR_DONE state={STATE_NAMES[int(ctrl.state[0])]} "
+    print(f"POUR_DONE state={state_name(int(ctrl.state[0]))} "
           f"in_target={scene.in_target()} spilled={scene.spilled()} "
           f"of {scene.n_particles} timeouts={int(ctrl.timeouts[0])}", flush=True)
 

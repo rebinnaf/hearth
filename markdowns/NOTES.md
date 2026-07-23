@@ -886,3 +886,215 @@ Pre-terminate checklist run (tmux killed, caches re-rsynced to
 `instance-state/`, logs archived to `logs-20260722c/`, reel copied to
 `/lambda/nfs/hearth/media/pour-v2/`), then **TERMINATED via the Lambda API**
 (verified `terminating`).
+
+## 2026-07-23 (session 8) — Phase 1 (kitchens + joint6) DONE; Phase 3 randomization + IK-saturation finding
+
+Executing `plan-b-complete-and-dataset.md`. Instance A10 `159.54.163.156` (us-west-1).
+
+### Instance restore — the 570.148→570.195 mismatch recurred (documented path worked)
+Kernel module shipped **570.148.08** and `nvidia-smi` worked out of the box, but
+`apt-get install libnvidia-gl-570-server` pulled the **570.195** userspace
+(`libnvidia-glcore.so.570.195.03`) → `NVML Driver/library version mismatch`,
+Vulkan fell back to **llvmpipe** (no GPU render). Fix per `environment.md`:
+`apt-get install nvidia-driver-570-server` (aligns the kernel module to 570.195)
++ reboot → `vulkaninfo` shows **NVIDIA A10** as device 0. This is now the third
+image in a row to need the full-driver+reboot step; it is the norm, not the
+exception.
+
+### Phase 1a — HDRI kitchens + camera lift (DONE, validated by eye)
+The pour scene was reading the whole 40-HDRI pool (loosely "domestic", 11 of
+which only 3 were kitchens), so its backdrop was usually a lounge. The lift/right
+datasets look like kitchens because they point at a CURATED subdir
+**`assets/hdris-kitchen` (7 domestic interiors)** — which already existed on NFS.
+`add_realism()` now defaults to that dir when present (HEARTH_HDRI_DIR overrides;
+raw-pool + kitchen-tag filter is the fallback). Also lifted the showcase camera:
+it aimed at z=0.10 (the tabletop) so it looked steeply down and the floor filled
+the frame; now aims at z=0.32 (HEARTH_CAM_AIM_Z) with the eye lowered to 0.82, so
+the pour sits lower-middle and the kitchen backdrop fills the upper frame.
+Verified on a render — backdrop is now clearly a room, not a strip. (kiara is a
+dim interior; the dome pool varies in brightness, consistent with lift/right at
+intensity 1000.)
+
+### Phase 1b — POUR_START_JOINT6 is LOAD-BEARING (not vestigial), comment was wrong
+A/B on cup_0000 seed 5, known-good config (150/40/3.0), only joint6 start differs
+(env-overridable via HEARTH_POUR_JOINT6):
+| joint6 start | transfer | timeouts | outcome |
+|---|---|---|---|
+| **2.0 rad** (115°) | **97.1%** | 0 | lift+pour OK |
+| 3.037 rad (174°, lift/right default) | **0%** | 3 | grasp fails |
+The per-DOF trace explains it: the SIDE-grasp approach drives joint6 UPWARD;
+from 3.037 the IK immediately **pins joint6 at its 215° limit during PRE_GRASP**
+and can't reach the grasp point (closes on air). From 2.0 it rises to ~150° at
+PRE_GRASP and then falls to ~38° through the tilt — never saturating. So the
+override stays; the original comment blamed joint6 saturation during the TILT (a
+top-down-grasp story the side grasp made obsolete) — it is the GRASP APPROACH
+that saturates it. Comment corrected in `pour_scene.py`.
+
+### Phase 3 — task-fidelity randomization implemented; exposes IK-saturation fragility
+Added the axes that change the TASK (were all fixed): source/target spawn xy
+(±0.03), source yaw (±0.5 rad), cup scale (0.55–0.72), cup mass (0.2–0.5 kg),
+static/dynamic friction (0.7–1.3 / 0.5–1.1), and DATASET-camera jitter (front
+±0.03m/±0.02 aim; wrist mount ±0.01m/±3°). All sampled from the seeded rng (so a
+batch seed fully determines the episode), all recorded in params, `--no_task_rand`
+freezes them for gates. Mass overrides the cup USD's MassAPI; friction binds a
+per-cup PhysX material to the reference root; yaw rotates the cup (grasp reads it
+live). No crashes; scene builds with the full draw.
+
+**But randomization exposes controller fragility.** 8-seed gate on cup_0000
+(task_rand ON): **lift 6/7, pour 1/7 strict.** Breakdown: 3/7 poured ≥60%
+transfer (seeds 21/31/41 — two failed only on SPILL, a legitimate label), **3/7
+are IK-saturation misses** (seeds 11/61/71: during TILT joint6 climbs into its
+215° limit, effective tilt saturates ~85–90° below the ~110° pour cliff, liquid
+dribbles onto the table → on_table 0.88–0.97), 1 lift fail. The saturation does
+NOT correlate cleanly with any single axis (small AND large scales both saturate;
+yaw≈0 seeds saturate too) — it is a grasp/tilt-geometry coupling that maps the
+tilt onto joint6 instead of the joint7 roll the side grasp intends.
+
+### Null-space posture term (NOTES item 6) — added, gated, but does NOT fix saturation
+`DifferentialIKController` (dls) has no redundancy resolution. Added a null-space
+posture bias toward the rest pose: `q += (I − J⁺J)·k·(q_rest − q)`,
+`--posture_gain` (default 1.0). Ungated it BROKE the grasp (during the reach the
+arm is far from rest by design; the bias fought it → seed 5: 3 timeouts, lift
+fail). **Gated to TILT/HOLD only:** baseline seed 5 preserved (97→99%, 0
+timeouts), but seeds 11/61/71 STILL saturate. Confirms the saturation is in the
+RANGE space (the tilt EE orientation genuinely needs joint6 near its limit for
+that geometry), which null-space biasing cannot touch — it only moves the
+redundant DOF. Kept ON because it is outcome-neutral for transfer (null-space
+only) and keeps recorded proprioception nominal, but it is NOT the saturation fix.
+The real fix is a grasp-orientation / tilt-direction change that keeps the tilt a
+joint7 roll across geometries — deferred (harder controls, uncertain).
+
+### Phase 4 — dataset `hearth-pour-cup-v02` shipped (16 eps, audit-clean)
+Generated with `--fixed_geometry` (pose/scale/yaw frozen at the tuned config,
+safe axes randomized) + `--handleless_only`, 2 workers. Stopped at 16 episodes
+(pipeline is ~6–8 eps/hr with recording; each episode is a fresh Kit process).
+Post-processed: `merge_intermediates` → `convert_parallel` (lerobot env) →
+`audit_dataset`.
+
+- **16 episodes / 10,400 frames / 78 MB, 15 distinct source cups**, on NFS at
+  `datasets/hearth-pour-cup-v02`.
+- **Rates: lift 16/16 (100%), poured ≥60% 7/16 (44%), pour_success 3/16 (19%).**
+  The poured-vs-clean gap is the strict 2% spill-delta bar (session 7) doing its
+  job — most completed pours still spill >2%.
+- **Stage-2 audit: 16/16 OK, 0 warn, 0 reject.** Observed max_joint_step
+  0.087 rad, max_ee_step 0.039 m, max_frozen_frac 0.39 (down from v0's ~0.85 on
+  the wrist cam — the realism scene + camera jitter helped), min_luma 32.
+- **The v0 `alignment_gripper` 70.8% rejection did NOT recur: 0 episodes dropped
+  at conversion.** This confirms it was the double-stepping physics bug (fixed
+  session 6 with `playSimulations=False`) + the `record_every=3` subsampling, not
+  a real misalignment. v02 uses `record_every=2` and the fixed loop.
+- **Pipeline gotcha:** `audit_dataset.py` needs BOTH `pandas` (only in the
+  `lerobot` env) AND `import hearth` (editable-installed only in the `hearth`
+  env). Run it in the `lerobot` env with `PYTHONPATH=/lambda/nfs/hearth/repo` —
+  it is otherwise lerobot-free (ffmpeg video decode, no LeRobot import).
+
+### Session 8 forward items (for the next session)
+1. **Robust tilt/redundancy control** is the real unlock — keep the tilt a
+   `joint7` roll across cup geometries so Phase-3 geometry randomization (pose/
+   scale/yaw) becomes viable. This is ahead of REORIENT: adding a new stage on a
+   controller that only works at one geometry is premature.
+2. REORIENT (handled cups) — still unbuilt; ~58% of the registry excluded.
+3. Scale the dataset once (1) lands — v02 is verification-scale (16 eps).
+
+### Instance + spend (session 8)
+A10 `159.54.163.156` (us-west-1, the `hearth` NFS region), ~3.5 h at $1.29/h ≈
+**$4.5**. Restore needed the full-driver+reboot step (570.148→570.195 mismatch).
+Pre-terminate checklist run (tmux killed, temp intermediates + `.shards` deleted,
+Kit caches re-rsynced to `instance-state/`, logs archived to `logs-20260723/`),
+dataset left on NFS at `datasets/hearth-pour-cup-v02`, then **TERMINATED via the
+Lambda API** (verified `terminating`).
+
+## 2026-07-23 (session 9) — Phase 2 REORIENT BUILT; handled cups pour (0% -> ~50%)
+
+User asked to complete all four phases. Relaunched an A10 (`146.235.222.221`,
+us-west-1; same 570.148->570.195 driver+reboot restore). Phase 1 was already
+done; built Phase 2 (REORIENT) and folded it into Phases 3/4.
+
+### The reorient sub-machine
+Added a stage-1 sub-machine to `pour_controller.py` (states `RO_PRE..RO_DONE`,
+numbered from `RO_BASE=20` so the pour path's ordering comparisons are never
+tripped). For a handled cup whose handle is not already clear, the robot grasps
+it TOP-DOWN (a two-finger top-down grasp centres the TCP on the cup's vertical
+axis), lifts ~6 cm, TWISTS the cup about its own axis (world-z wrist rotation),
+sets it down, releases, retreats — then the normal pour runs. `compute()`
+dispatches to `compute_reorient` vs `_compute_pour` by state. Wired into
+`run_pour.py` (`set_reorient_target` + `reset_idx` before the loop) and
+`stages.py` (`STAGE_OF_STATE`). `--no_reorient` / `--source_yaw` added for tests.
+
+### Four bugs found and fixed, in order (each a silent failure)
+1. **Wrong twist DESTINATION.** First version turned the handle "away from the
+   target" (`psi+180`, i.e. -y). But the side grasp approaches from +x and its
+   fingers close on the +-y axis, so -y is the WORST place — the finger clamps the
+   handle (2/4 handled cups then failed to lift). **Fix:** target the handle to
+   the far side of the grasp approach, `approach+180` (-x). Verified directly:
+   spawning a handled cup with the handle already at -x pours 86-92% vs 0% at -y.
+   -x is also ALONG the tilt axis, so the handle barely moves during the pour.
+2. **The post-reorient POUR flung the cup off.** The pour's IK starts the tilt
+   from whatever contorted posture the reorient ended in, and goes to a bad
+   branch. **Fix:** return the arm to the clean pour rest pose between reorient and
+   pour. First did it as a teleport (`reset_joints`); with the reset, cup_0008
+   poured 87-90% via reorient (was 0%).
+3. **Teleport would fail the dataset audit** (EE-step spike). **Fix:** a SMOOTH
+   70-step joint-space home at the top of the loop, with the controller frozen at
+   HOME (whose action echoes the current EE pose), so recorded frames stay
+   alignment-clean. cup_0005 (handled) then pours 97.5% clean WITH recording.
+4. **A narrow TARGET cup reads as 0% for ANY source.** An 8-cup gate with target
+   `cup_0009` (narrow) scored 0/7 poured — INCLUDING known-good handleless cups
+   (cup_0000 0.07). It looked like a catastrophic regression; it was the target.
+   With target `cup_0000` (wide) the same cups pour 88-97%. **Fix:** the batch
+   generator now restricts the target to cups whose top radius >= the source's.
+
+### Result: handled cups pour
+8-cup gate (4 handled + 4 handleless, `--fixed_geometry`, wide target): handled
+cups **cup_0005 97%, cup_0008 88%** poured (cup_0003/0010 missed — the same
+per-cup fragility handleless cups have). Handled cups now pour at ~the handleless
+rate (~50%), up from **0%**. The reorient settling drift is real: a handled cup
+settles ~37 deg off its spawned yaw, so twists run larger than nominal (~127-137
+deg), within joint7's range. Success video:
+`media/reorient/reorient-pour-cup0005.mp4`.
+
+### Also this session
+* `--fixed_geometry` now randomizes source YAW too (cosmetic for handleless,
+  exercises the reorient for handled) — verified it does NOT regress handleless
+  pours (cup_0000 same-cup still 98%).
+* The batch generator gives handled sources 2000 steps (reorient + pour),
+  handleless 1400.
+
+### Phase 4 — dataset `hearth-pour-cup-v03` shipped (24 eps, handled + handleless, audit-clean)
+`run_pour_batch.py --episodes 24 --workers 2 --n_cups 40 --fixed_geometry` (all
+cups), then merge → convert (lerobot env) → audit.
+
+- **24 episodes (12 handled + 12 handleless) / 20,400 frames / 135 MB**, NFS at
+  `datasets/hearth-pour-cup-v03`.
+- **lift 24/24, poured ≥60% 11/24 (46%): handleless 9/12 (75%), handled 2/12 (17%).**
+- **Stage-2 audit: 24/24 OK, 0 warn, 0 reject.** `max_ee_step_m=0.041` — the
+  smooth reorient→pour home is alignment-clean (a teleport would have spiked it to
+  ~0.2 and failed C2). 0 dropped at conversion.
+- **Handled-cup pool rate is low (17%)**, two causes documented on the card:
+  random handle positions sometimes need a ~180° twist joint7 can't finish
+  (handle lands short of -x, still fouls), and handle mass makes some tilts
+  harder. Next: target the nearest clear-zone edge (twist ≤135°) + robust tilt.
+- **Convert is NFS-I/O-bound and slow** (~40 min for 24 eps: per-frame PNGs
+  written to NFS then encoded). Not a bug; budget for it.
+
+### All four phases complete (sessions 8-9)
+1. HDRI kitchens + camera + joint6 (session 8). 2. REORIENT — handled cups pour,
+gate + video (session 9). 3. Task-fidelity randomization (mass/friction/camera/
+yaw + appearance/fill/fluid), pose/scale fixed by the pour fragility. 4. Dataset
+v03 with handled cups, audit-clean, carded.
+
+### Open controls item (the real lever)
+Both the handled-cup pool rate (17%) AND the frozen cup pose/scale trace to the
+same root: the pour's tilt is not robustly a joint7 roll — off the tuned geometry
+(or with a handle-mass asymmetry) joint6 saturates and the tilt stalls. Robust
+tilt/redundancy control is the single change that would lift the handleless rate,
+lift the handled rate, and re-enable geometry randomization (Phase 3's frozen axes).
+
+### Instance + spend (session 9)
+A10 `146.235.222.221` (us-west-1), a long build+generate session ~5.5 h at
+$1.29/h ≈ **$7**. Restore needed the full-driver+reboot (570.148→570.195). The
+reorient build took most of it (four silent bugs); generation + the NFS-bound
+convert took ~3 h. Pre-terminate checklist run (tmux killed, `.shards` + raw npz
+deleted, success video copied to NFS `media/reorient/`, caches re-rsynced, logs
+archived to `logs-20260723b/`), dataset + video left on NFS, then **TERMINATED
+via the Lambda API** (verified `terminating`).

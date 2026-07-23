@@ -28,6 +28,8 @@ from hearth.tasks.pour_cup.pour_controller import (
     REPLACE,
     RETREAT,
     RETURN,
+    RO_BASE,
+    RO_DONE,
     TILT,
     TRANSPORT,
 )
@@ -45,6 +47,8 @@ STAGE_OF_STATE = {
     RETURN: STAGE_POUR, REPLACE: STAGE_POUR, RELEASE: STAGE_POUR,
     RETREAT: STAGE_POUR,
 }
+# reorient sub-machine states (RO_BASE..RO_DONE) all belong to stage 1
+STAGE_OF_STATE.update({s: STAGE_REORIENT for s in range(RO_BASE, RO_DONE + 1)})
 
 
 @dataclass

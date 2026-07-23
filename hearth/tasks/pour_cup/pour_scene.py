@@ -19,6 +19,7 @@ returns None.
 """
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,12 +60,22 @@ DEFAULT_JOINT_POS = {
     "panda_joint4": -2.810, "panda_joint5": 0.0, "panda_joint6": 3.037,
     "panda_joint7": 0.741,
 }
-# Pour needs ~120 deg of wrist travel. panda_joint6's limit is ~3.75 rad and the
-# lift task's default start (3.037) leaves only ~41 deg of headroom in the
-# direction the tilt turns, so the IK saturates around 105-112 deg — just under
-# the 110 deg transfer cliff measured in the M1 sweep. Starting lower gives the
-# wrist room to complete the pour.
-POUR_START_JOINT6 = 2.0
+# panda_joint6's upper limit is ~3.75 rad (~215 deg). The SIDE-grasp approach
+# drives joint6 UPWARD: from the lift/right default start of 3.037 rad (174 deg)
+# the IK immediately pins it at the 215 deg limit during PRE_GRASP and cannot get
+# out, so the arm never reaches the side-grasp point — it closes on air and the
+# whole episode fails. Starting lower (2.0 rad = 115 deg) gives joint6 the
+# headroom to rise through the approach (~150 deg at PRE_GRASP) and then fall
+# through the tilt (~38 deg at HOLD) without ever saturating.
+#
+# Phase 1b A/B, VERIFIED (session 8, cup_0000 seed 5, known-good 150/40/3.0):
+#   joint6=2.0   -> 97.1% transfer, 0 timeouts, lift OK
+#   joint6=3.037 -> 0% transfer, grasp fails (j6 pinned at 215 deg), 3 timeouts
+# So this override is LOAD-BEARING and must stay. NB the original comment blamed
+# joint6 saturation during the TILT (a top-down-grasp story that the side grasp
+# made obsolete); the trace shows the tilt is fine — it is the GRASP APPROACH
+# that saturates joint6. Env-overridable to keep that A/B one command away.
+POUR_START_JOINT6 = float(os.environ.get("HEARTH_POUR_JOINT6", "2.0"))
 GRIPPER_OPEN_M = 0.04
 GRIPPER_CLOSED_M = 0.0
 TCP_OFFSET = (0.0, 0.0, 0.107)  # panda_hand -> TCP, same as the lift task
@@ -122,6 +133,15 @@ class PourSceneCfg:
     # "cup scale capped at 0.82 — gripper-width collision"). Unscaled cups get
     # shoved across the table instead of grasped.
     cup_scale: float = 0.65
+    # --- task-fidelity physics randomization (Phase 3), all sampled per episode
+    # in run_pour.py and recorded in params. Ranges mirror the lift/right tasks
+    # (RandomizationCfg) so the pour set generalizes over the same axes. Applied
+    # by hand here because there is no event manager (no ManagerBasedEnv).
+    source_yaw: float = 0.0          # source cup yaw (rad); grasp reads it live
+    cup_mass_kg: float = 0.3         # overrides the cup USD's authored MassAPI
+    static_friction: float = 1.0     # cup contact material
+    dynamic_friction: float = 0.8
+    restitution: float = 0.02        # ceramic barely bounces
     # fraction of the cavity height filled with liquid, sampled per episode.
     # Nearly free: the M1 cost sweep measured 820 -> 1804 particles as +2% wall
     # time, so particle count is not the cost driver (fixed per-step overhead is).
@@ -184,7 +204,8 @@ class PourScene:
         # than carrying dead code; the fix is to keep the light out of frame.
         self._add_table()
         self._add_robot()
-        self.source = self._add_cup("/World/SourceCup", cfg.source_cup_usd, cfg.source_xy)
+        self.source = self._add_cup("/World/SourceCup", cfg.source_cup_usd, cfg.source_xy,
+                                    yaw=cfg.source_yaw)
         self.target = self._add_cup("/World/TargetCup", cfg.target_cup_usd, cfg.target_xy)
         self._add_fluid()
         if cfg.realism:
@@ -264,17 +285,46 @@ class PourScene:
               f"(stiffness {ARM_STIFFNESS}/{FINGER_STIFFNESS}, gravity_disabled={DISABLE_ARM_GRAVITY})",
               flush=True)
 
-    def _add_cup(self, path: str, usd: str, xy):
-        """Cups are DYNAMIC rigid bodies — the robot has to actually grasp them."""
+    def _add_cup(self, path: str, usd: str, xy, yaw: float = 0.0):
+        """Cups are DYNAMIC rigid bodies — the robot has to actually grasp them.
+
+        Phase 3: mass, contact friction and (source) yaw are randomized per
+        episode. Mass overrides the USD's authored `MassAPI`; friction binds a
+        per-cup physics material to the reference root (propagates to the child
+        colliders); yaw rotates the whole cup about Z (the grasp reads it live).
+        """
+        cfg = self.cfg
         xf = UsdGeom.Xform.Define(self.stage, path)
         xf.GetPrim().GetReferences().AddReference(usd)
         api = UsdGeom.XformCommonAPI(xf)
-        api.SetTranslate(Gf.Vec3d(xy[0], xy[1], self.cfg.table_z))
-        api.SetScale(Gf.Vec3f(self.cfg.cup_scale, self.cfg.cup_scale, self.cfg.cup_scale))
-        n = prepare_container(self.stage, path, self.cfg.fluid)
+        api.SetTranslate(Gf.Vec3d(xy[0], xy[1], cfg.table_z))
+        # rotate BEFORE scale so XformCommonAPI keeps a clean T*R*S order
+        if abs(yaw) > 1e-9:
+            api.SetRotate(Gf.Vec3f(0.0, 0.0, float(np.degrees(yaw))))
+        api.SetScale(Gf.Vec3f(cfg.cup_scale, cfg.cup_scale, cfg.cup_scale))
+        # mass override on the reference root (that is where build_cup_asset put
+        # RigidBodyAPI + MassAPI); set as an over so it wins over the referenced
+        # authored value
+        UsdPhysics.MassAPI.Apply(xf.GetPrim()).CreateMassAttr().Set(float(cfg.cup_mass_kg))
+        # per-cup contact material
+        mat_path = f"/World/Looks/{path.rsplit('/', 1)[-1]}PhysMat"
+        self._bind_phys_material(xf.GetPrim(), mat_path,
+                                 cfg.static_friction, cfg.dynamic_friction, cfg.restitution)
+        n = prepare_container(self.stage, path, cfg.fluid)
         if n == 0:
             raise RuntimeError(f"{path}: no collidable meshes — cup USD failed to load?")
         return xf
+
+    def _bind_phys_material(self, prim, mat_path, static_f, dynamic_f, restitution):
+        from pxr import UsdShade
+        mat = UsdShade.Material.Define(self.stage, mat_path)
+        m = UsdPhysics.MaterialAPI.Apply(mat.GetPrim())
+        m.CreateStaticFrictionAttr().Set(float(static_f))
+        m.CreateDynamicFrictionAttr().Set(float(dynamic_f))
+        m.CreateRestitutionAttr().Set(float(restitution))
+        UsdShade.MaterialBindingAPI.Apply(prim).Bind(
+            mat, bindingStrength=UsdShade.Tokens.weakerThanDescendants,
+            materialPurpose="physics")
 
     def _add_fluid(self):
         cfg = self.cfg
@@ -560,30 +610,43 @@ def add_realism(stage, cfg, rng, table_z=0.0):
     wired = {}
 
     # --- dome HDRI: background AND lighting, replaces the flat white dome ---
-    hdris = sorted(glob.glob(f"{HDRI_DIR}/*.hdr")) + sorted(glob.glob(f"{HDRI_DIR}/*.exr"))
-    # The fetched pool is "domestic-not-studio" but that filter was loose: it also
-    # pulled surgery, gym_entrance, music_hall, poly_haven_studio and an outdoor
-    # saloon. The dome is both the backdrop AND the light, so a surgical theatre
-    # lights a kitchen counter in cold green. Narrow to manifest tags that read as
-    # somewhere you would actually pour a drink; fall back to the whole pool if
-    # the manifest is missing so this can never silently leave us with no HDRI.
-    # HEARTH_HDRI must win over the domestic filter, not be silently swallowed by
-    # it: forcing a specific dome is a debugging tool, and an override that
-    # quietly does nothing when the named file is filtered out wastes a run.
+    # The dome is both the BACKDROP and the LIGHT, so the wrong dome puts the pour
+    # in the wrong room AND lights the counter in the wrong colour. The pour scene
+    # was reading the whole 40-HDRI pool (filtered to a loose "domestic" tag set
+    # of 11, of which only 3 were kitchens), so its backdrop was usually a lounge
+    # — while the lift/right datasets look like kitchens because they were pointed
+    # at a CURATED subdir, `assets/hdris-kitchen` (7 domestic interiors). Default
+    # to that same curated dir when it exists so the pour backdrops match the
+    # other datasets; HEARTH_HDRI_DIR overrides, and the raw pool + manifest tag
+    # filter is the fallback when the curated dir is absent.
+    hdri_dir = os.environ.get("HEARTH_HDRI_DIR", "")
+    if not hdri_dir:
+        _curated = str(Path(HDRI_DIR).parent / "hdris-kitchen")
+        hdri_dir = _curated if glob.glob(f"{_curated}/*.hdr") else HDRI_DIR
+    hdris = sorted(glob.glob(f"{hdri_dir}/*.hdr")) + sorted(glob.glob(f"{hdri_dir}/*.exr"))
+    print(f"[hearth] HDRI dir = {hdri_dir} ({len(hdris)} domes)", flush=True)
+    # HEARTH_HDRI must win over any filter, not be silently swallowed by it:
+    # forcing a specific dome is a debugging tool, and an override that quietly
+    # does nothing when the named file is filtered out wastes a run.
     _forced = os.environ.get("HEARTH_HDRI", "")
-    _manifest = Path(HDRI_DIR) / "manifest.json"
-    if _forced:
-        pass
-    elif _manifest.exists():
-        DOMESTIC = {"kitchen", "dining", "counter", "lounge", "living room",
-                    "home", "cozy", "restaurant", "fireplace", "bedroom", "house"}
+    _manifest = Path(hdri_dir) / "manifest.json"
+    if _forced or not _manifest.exists():
+        pass          # curated dir (no manifest) or forced dome: use hdris as-is
+    else:
+        # Fallback path (raw pool): keep only kitchen-tagged domes plus their
+        # close indoor food-prep/dining neighbours; drop lounge/bedroom/etc. that
+        # put the pour somewhere it visibly is not. HEARTH_HDRI_TAGS overrides.
+        KITCHEN = {t for t in os.environ.get(
+            "HEARTH_HDRI_TAGS", "kitchen,counter,pantry,dining,kitchenette").split(",") if t}
         try:
             entries = json.loads(_manifest.read_text())
             keep = {e["file"] for e in entries
-                    if DOMESTIC & {t.lower() for t in e.get("tags", [])}}
-            domestic = [h for h in hdris if h.rsplit("/", 1)[-1] in keep]
-            if domestic:
-                hdris = domestic
+                    if KITCHEN & {t.lower() for t in e.get("tags", [])}}
+            kitchens = [h for h in hdris if h.rsplit("/", 1)[-1] in keep]
+            if kitchens:
+                hdris = kitchens
+            print(f"[hearth] HDRI kitchen filter: {len(kitchens)} of "
+                  f"{len(entries)} manifest entries", flush=True)
         except (ValueError, KeyError, TypeError):
             pass          # malformed manifest: keep the unfiltered pool
     dome_prim = stage.GetPrimAtPath("/World/Lights/dome")

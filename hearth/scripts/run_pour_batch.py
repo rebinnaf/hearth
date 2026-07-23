@@ -38,11 +38,15 @@ def main():
     ap.add_argument("--record_every", type=int, default=2,
                     help="control steps per recorded frame; rendering is the GPU bottleneck")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--fixed_geometry", action="store_true",
+                    help="freeze cup pose/scale/yaw (the pour saturates joint6 off the "
+                         "tuned geometry — session 8); still randomizes mass/friction/"
+                         "camera/fill/fluid/appearance/cup-identity. The dataset setting.")
     ap.add_argument("--dry_run", action="store_true")
     args = ap.parse_args()
 
     cups_dir = Path(args.cups_dir)
-    pool = []
+    pool = []                           # list of (usd, top_radius_m, has_handle)
     for d in sorted(cups_dir.glob("cup_*"))[: args.n_cups * 3]:
         pj, usd = d / "params.json", d / "cup.usd"
         if not (pj.exists() and usd.exists()):
@@ -50,7 +54,7 @@ def main():
         p = json.loads(pj.read_text())
         if args.handleless_only and p.get("has_handle"):
             continue
-        pool.append(str(usd))
+        pool.append((str(usd), float(p.get("top_radius_m", 0.04)), bool(p.get("has_handle"))))
         if len(pool) >= args.n_cups:
             break
     if not pool:
@@ -61,9 +65,16 @@ def main():
     rng = random.Random(args.seed)
     jobs = []
     for ep in range(args.episodes):
-        src = rng.choice(pool)
-        tgt = rng.choice(pool)          # source and target cups vary independently
-        jobs.append((ep, src, tgt, rng.randint(0, 10**6)))
+        src, src_tr, src_handle = rng.choice(pool)
+        # The TARGET must be wide enough to catch the pour, or the liquid misses
+        # regardless of the source (a narrow target read as 0% in an 8-cup gate
+        # while a wide one poured 88-97%). Restrict the target to cups whose top
+        # radius is at least the source's; fall back to the widest if none.
+        wide = [u for u, tr, _ in pool if tr >= src_tr] or [max(pool, key=lambda x: x[1])[0]]
+        tgt = rng.choice(wide)
+        # handled sources run the extra reorient stage, so give them more steps
+        steps = 2000 if src_handle else 1400
+        jobs.append((ep, src, tgt, rng.randint(0, 10**6), steps))
 
     # deal episodes round-robin so every worker sees a mix of cups
     shards = [jobs[i::args.workers] for i in range(args.workers)]
@@ -78,12 +89,13 @@ def main():
         lines = ["set -e", "cd /lambda/nfs/hearth/repo",
                  "source /lambda/nfs/hearth/miniconda3/etc/profile.d/conda.sh",
                  "conda activate hearth", "export OMNI_KIT_ACCEPT_EULA=YES"]
-        for ep, src, tgt, seed in shard:
+        for ep, src, tgt, seed, steps in shard:
             lines.append(
                 f"timeout -k 10 900 python hearth/scripts/run_pour.py --headless "
-                f"--steps {args.steps} --capture_every 100000 "
+                f"--steps {steps} --capture_every 100000 "
                 f"--tilt_deg {args.tilt_deg} --tilt_rate {args.tilt_rate} "
                 f"--grip_force {args.grip_force} --hold_s 3.0 "
+                f"{'--fixed_geometry ' if args.fixed_geometry else ''}"
                 f"--cam_res {args.cam_res} --record_every {args.record_every} --seed {seed} "
                 f"--source_cup {src} --target_cup {tgt} "
                 # EVERY episode gets its own record dir: each episode is a separate
