@@ -14,7 +14,7 @@ from isaaclab.app import AppLauncher
 parser = argparse.ArgumentParser(description="Record a video of an Isaac Lab task.")
 parser.add_argument("--task", type=str, default="Isaac-Lift-Cube-Franka-v0")
 parser.add_argument("--steps", type=int, default=200, help="Number of env steps to record.")
-parser.add_argument("--out", type=str, default="videos", help="Output directory for MP4s.")
+parser.add_argument("--out", type=str, default="media/scratch", help="Output directory for MP4s.")
 parser.add_argument("--num_envs", type=int, default=1)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
