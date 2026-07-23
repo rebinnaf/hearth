@@ -78,11 +78,16 @@ def randomize_key_light(
         if translate_attr.IsValid():
             translate_attr.Set(pos)
 
-        _record(env, "light", i, {
-            "intensity": round(intensity, 1),
-            "color_temp_k": round(temp_k, 0),
-            "pos": [round(float(p), 3) for p in pos],
-        })
+        _record(
+            env,
+            "light",
+            i,
+            {
+                "intensity": round(intensity, 1),
+                "color_temp_k": round(temp_k, 0),
+                "pos": [round(float(p), 3) for p in pos],
+            },
+        )
 
 
 def randomize_camera_pose(
@@ -119,10 +124,15 @@ def randomize_camera_pose(
 
         rel_pos = pos - env.scene.env_origins[env_ids]
         for k, i in enumerate(env_ids.tolist()):
-            _record(env, f"{name}_pose", i, {
-                "pos": [round(float(v), 4) for v in rel_pos[k]],
-                "quat_wxyz": [round(float(v), 4) for v in quat[k]],
-            })
+            _record(
+                env,
+                f"{name}_pose",
+                i,
+                {
+                    "pos": [round(float(v), 4) for v in rel_pos[k]],
+                    "quat_wxyz": [round(float(v), 4) for v in quat[k]],
+                },
+            )
 
 
 def randomize_cup_color(
@@ -223,7 +233,9 @@ def randomize_table_texture(
                 if os.path.exists(normal):
                     shader.CreateInput("normalmap_texture", Sdf.ValueTypeNames.Asset).Set(normal)
                 if os.path.exists(rough):
-                    shader.CreateInput("reflectionroughness_texture", Sdf.ValueTypeNames.Asset).Set(rough)
+                    shader.CreateInput("reflectionroughness_texture", Sdf.ValueTypeNames.Asset).Set(
+                        rough
+                    )
                     shader.CreateInput(
                         "reflection_roughness_texture_influence", Sdf.ValueTypeNames.Float
                     ).Set(1.0)
@@ -233,7 +245,8 @@ def randomize_table_texture(
 
     materials = env.hearth_table_materials
     fabric = [
-        k for k, t in enumerate(texture_paths)
+        k
+        for k, t in enumerate(texture_paths)
         if t.rsplit("/", 1)[-1].startswith(tuple(fabric_prefixes))
     ]
     plain = [k for k in range(len(texture_paths)) if k not in set(fabric)]
@@ -367,7 +380,9 @@ def randomize_distractors(
         y = torch.empty(n, device=env.device).uniform_(y_lo, y_hi) + base_pos[1]
         z = torch.full((n,), base_pos[2], device=env.device)
         yaw = torch.empty(n, device=env.device).uniform_(-torch.pi, torch.pi)
-        quat = quat_from_angle_axis(yaw, torch.tensor([0.0, 0.0, 1.0], device=env.device).expand(n, 3))
+        quat = quat_from_angle_axis(
+            yaw, torch.tensor([0.0, 0.0, 1.0], device=env.device).expand(n, 3)
+        )
 
         pos = torch.stack([x, y, z], dim=-1) + env.scene.env_origins[env_ids]
         pose = torch.cat([pos, quat], dim=-1)
@@ -376,10 +391,15 @@ def randomize_distractors(
 
         for k, i in enumerate(env_ids.tolist()):
             # x/y are env-local (origins are added only for the sim write above)
-            _record(env, f"{name}_pose", i, {
-                "pos_xy": [round(float(x[k]), 4), round(float(y[k]), 4)],
-                "yaw_rad": round(float(yaw[k]), 4),
-            })
+            _record(
+                env,
+                f"{name}_pose",
+                i,
+                {
+                    "pos_xy": [round(float(x[k]), 4), round(float(y[k]), 4)],
+                    "yaw_rad": round(float(yaw[k]), 4),
+                },
+            )
 
     # explicit count/name record — per-prop poses hide inside params_json, and
     # the coverage charts need a filterable distractor count column

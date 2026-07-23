@@ -8,5 +8,61 @@ version = "0.1.0"
 description = "Photorealistic synthetic training data for household robot manipulation"
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+# GPU-free deps needed to run the test suite off-instance (the sim deps — Isaac
+# Sim / Isaac Lab — are never pip-installable here and are not listed).
+test = [
+    "pytest>=8",
+    "numpy>=2",
+    # trimesh[easy] pulls scipy/shapely/networkx/manifold3d — the cup mesh tests
+    # need them for handle booleans (engine="manifold") and watertight checks.
+    "trimesh[easy]>=4",
+    "coacd>=1.0",  # CoACD convex decomposition (cavity-preserving collision hulls)
+]
+dev = [
+    "ruff>=0.6",
+    "pre-commit>=3.7",
+    "hearth[test]",
+]
+
 [tool.setuptools.packages.find]
 include = ["hearth*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+# Sim code imports Isaac Sim / Isaac Lab, which are unavailable on the Mac.
+# Ruff is static so it lints fine, but keep noisy non-package dirs out.
+extend-exclude = ["vendor", "viewer", "datasets", "assets", "media", "videos"]
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes, I import-sorting, UP pyupgrade, B bugbear.
+select = ["E", "W", "F", "I", "UP", "B"]
+ignore = [
+    "E501",  # line length is enforced by the formatter, not the linter
+    # Relaxed for the existing sim code (changing these needs a GPU to verify).
+    # Tighten incrementally as modules are touched.
+    "B905",  # zip() without strict= — needs per-call review of length guarantees
+    "E731",  # lambda assignment
+    "E741",  # ambiguous variable name (l/I/O)
+    "B007",  # unused loop control variable
+    "F841",  # local assigned but unused
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Scripts and sim modules are run as programs and lean on Isaac globals /
+# late imports; don't fail the lint on their entry-point ergonomics.
+"hearth/scripts/**" = ["E402", "F401"]
+# Task runners are CLI entry points (import-for-registration side effects, late
+# Isaac imports) — same leniency the scripts get.
+"hearth/tasks/**/run*.py" = ["E402", "F401"]
+"hearth/tasks/**" = ["E402"]
+"tests/**" = ["F401", "F811"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+# A few test files are script-style (a bare `def test(...)` assert-helper run
+# under `__main__`). Require the `test_` prefix so pytest doesn't miscollect the
+# helper as a fixtureless test. Those files also run directly: `python tests/<f>.py`.
+python_functions = ["test_*"]

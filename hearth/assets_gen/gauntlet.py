@@ -1,7 +1,7 @@
 """Static (Mac-side) validation gauntlet for generated cups — plan-1 A2.
 
 Checks G1–G7 run at generation time with no simulator; the dynamic checks
-(spawn-and-settle) live in hearth/scripts/gauntlet_sim.py and fill the
+(spawn-and-settle) live in hearth/scripts/cups/gauntlet_sim.py and fill the
 registry's `gauntlet.sim` slot on the instance.
 
 A cup REJECTS if any hard check fails — most importantly G4: a cup no grasp
@@ -56,7 +56,10 @@ def run_gauntlet(
 
     q = quality_check(visual, p)
     checks["G1_geometry"] = {
-        "ok": q["watertight"] and q["winding_consistent"] and q["body_count"] == 1 and q["faces"] < 50_000,
+        "ok": q["watertight"]
+        and q["winding_consistent"]
+        and q["body_count"] == 1
+        and q["faces"] < 50_000,
         **q,
     }
 
@@ -71,11 +74,17 @@ def run_gauntlet(
     cavity_z = np.linspace(floor_thickness(p) + 0.01, p.height_m - 0.005, 4)
     probes = np.column_stack([np.zeros_like(cavity_z), np.zeros_like(cavity_z), cavity_z])
     sealed = any(h.contains(probes).any() for h in collision)
-    base_pts = np.vstack([h.vertices[h.vertices[:, 2] < 0.003] for h in collision if h.bounds[0][2] < 0.002]) \
-        if any(h.bounds[0][2] < 0.002 for h in collision) else np.zeros((0, 3))
+    base_pts = (
+        np.vstack(
+            [h.vertices[h.vertices[:, 2] < 0.003] for h in collision if h.bounds[0][2] < 0.002]
+        )
+        if any(h.bounds[0][2] < 0.002 for h in collision)
+        else np.zeros((0, 3))
+    )
     base_r = float(np.linalg.norm(base_pts[:, :2], axis=1).max()) if len(base_pts) else 0.0
     checks["G3_collision"] = {
-        "ok": (2 <= len(collision) <= 32) and not sealed
+        "ok": (2 <= len(collision) <= 32)
+        and not sealed
         and hull_vol / q["volume_m3"] <= MAX_HULL_VOLUME_RATIO
         and base_r >= BASE_COVERAGE_FRAC * p.base_radius_m,
         "pieces": len(collision),
@@ -104,8 +113,11 @@ def run_gauntlet(
 
     if usd_checks is not None:
         checks["G7_usd"] = {
-            "ok": usd_checks["rigid_body"] and usd_checks["mass_api"]
-            and usd_checks["approximation_convex_hull"] and usd_checks["z_up"] and usd_checks["meters"]
+            "ok": usd_checks["rigid_body"]
+            and usd_checks["mass_api"]
+            and usd_checks["approximation_convex_hull"]
+            and usd_checks["z_up"]
+            and usd_checks["meters"]
             and abs(usd_checks["bbox_height_m"] - p.height_m) / p.height_m < 0.05
             and abs(usd_checks["mass_kg"] - p.mass_kg) < 1e-3,
             **usd_checks,

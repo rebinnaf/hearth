@@ -1,6 +1,6 @@
 """Fixture tests for the righting outcome classifier.
 
-    ~/.venvs/hearth-lerobot/bin/python tests/test_righting_outcome.py
+~/.venvs/hearth-lerobot/bin/python tests/test_righting_outcome.py
 """
 
 import sys
@@ -44,14 +44,16 @@ def seg(*pairs):
     return np.array(out[:T] + [out[-1]] * max(0, T - len(out)), dtype=np.float64)
 
 
-def test(name, expected, got, ev):
+def check(name, expected, got, ev):
     assert got == expected, f"{name}: expected {expected}, got {got} ({ev})"
     print(f"  ok  {name:22s} -> {got}")
 
 
-def main():
+def test_righting_outcomes():
     cfg = RightingOutcomeCfg()
-    ctrl_full = seg((0, 10), (1, 40), (2, 30), (3, 25), (4, 30), (5, 50), (6, 35), (7, 15), (8, 20), (9, 75))
+    ctrl_full = seg(
+        (0, 10), (1, 40), (2, 30), (3, 25), (4, 30), (5, 50), (6, 35), (7, 15), (8, 20), (9, 75)
+    )
     grip_full = np.where((ctrl_full >= 3) & (ctrl_full <= 7), -1.0, 1.0)
     gap_held = np.where((ctrl_full >= 3) & (ctrl_full <= 7), HOLD, OPEN)
 
@@ -60,39 +62,45 @@ def main():
     h = seg((0, 130), (0.08, 80), (0.01, 90))
     s, a, p, q, c = make(tilt, h, gap_held, grip_full, ctrl_full)
     o, ev = classify_righting_episode(s, a, p, q, c, success_latch=True, cfg=cfg)
-    test("righted (latch)", "righted", o, ev)
+    check("righted (latch)", "righted", o, ev)
     o, ev = classify_righting_episode(s, a, p, q, c, success_latch=False, cfg=cfg)
-    test("righted (no latch)", "righted", o, ev)
+    check("righted (no latch)", "righted", o, ev)
 
     # placed upright, then topples during RETREAT
     tilt2 = seg((90, 105), (45, 60), (5, 80), (60, 55))
     s, a, p, q, c = make(tilt2, h, gap_held, grip_full, ctrl_full)
     o, ev = classify_righting_episode(s, a, p, q, c, success_latch=False, cfg=cfg)
-    test("placed_but_toppled", "placed_but_toppled", o, ev)
+    check("placed_but_toppled", "placed_but_toppled", o, ev)
 
     # slips out mid-rotation: height collapses while controller in ROTATE
     h_slip = seg((0, 130), (0.08, 50), (0.0, 120))
     tilt3 = seg((90, 180), (55, 120))
     s, a, p, q, c = make(tilt3, h_slip, gap_held, grip_full, ctrl_full)
     o, ev = classify_righting_episode(s, a, p, q, c, success_latch=False, cfg=cfg)
-    test("slip_during_rotation", "slip_during_rotation", o, ev)
+    check("slip_during_rotation", "slip_during_rotation", o, ev)
 
     # rolls away during approach: never lifted, xy runs off
     xy = np.zeros((T, 2))
     xy[60:, 1] = np.linspace(0, 0.15, T - 60)
-    s, a, p, q, c = make(seg((90, T)), seg((0, T)), np.full(T, OPEN), np.full(T, 1.0),
-                         seg((0, 10), (1, 40), (2, 250)), xy=xy)
+    s, a, p, q, c = make(
+        seg((90, T)),
+        seg((0, T)),
+        np.full(T, OPEN),
+        np.full(T, 1.0),
+        seg((0, 10), (1, 40), (2, 250)),
+        xy=xy,
+    )
     o, ev = classify_righting_episode(s, a, p, q, c, success_latch=False, timed_out=True, cfg=cfg)
-    test("rolled_away", "rolled_away", o, ev)
+    check("rolled_away", "rolled_away", o, ev)
 
     # miss: fingers pinch air, cup never moves
     gap_pinch = np.where(ctrl_full >= 3, 0.001, OPEN)
     s, a, p, q, c = make(seg((90, T)), seg((0, T)), gap_pinch, grip_full, ctrl_full)
     o, ev = classify_righting_episode(s, a, p, q, c, success_latch=False, cfg=cfg)
-    test("miss", "miss", o, ev)
+    check("miss", "miss", o, ev)
 
     print("RIGHTING_OUTCOME_TESTS_OK")
 
 
 if __name__ == "__main__":
-    main()
+    test_righting_outcomes()

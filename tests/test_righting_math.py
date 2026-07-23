@@ -19,12 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def quat_mul(a, b):
     aw, ax, ay, az = a
     bw, bx, by, bz = b
-    return np.array([
-        aw * bw - ax * bx - ay * by - az * bz,
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-    ])
+    return np.array(
+        [
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ]
+    )
 
 
 def quat_from_angle_axis(angle, axis):
@@ -37,7 +39,7 @@ def rotate(q, v):
     return v + 2 * np.cross(qv, np.cross(qv, v) + w * v)
 
 
-def main():
+def test_righting_quat_math():
     rng = np.random.default_rng(0)
     z_hat = np.array([0.0, 0.0, 1.0])
     for _ in range(200):
@@ -72,4 +74,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    test_righting_quat_math()

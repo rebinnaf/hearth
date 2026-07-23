@@ -30,8 +30,8 @@ from hearth.data.audit_common import (
     FAILURE_MODES,
     AuditCfg,
     check_labels,
-    check_tensors,
     check_teleport,
+    check_tensors,
     episode_record,
     flag,
     make_report,
@@ -41,9 +41,22 @@ from hearth.data.audit_common import (
 
 def ffprobe_frames(path: Path) -> int:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
-         "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
-        check=True, capture_output=True, text=True,
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=nb_read_packets",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
     )
     return int(out.stdout.strip())
 
@@ -51,22 +64,40 @@ def ffprobe_frames(path: Path) -> int:
 def decode_rgb(path: Path, t0: float, t1: float, h: int, w: int) -> np.ndarray:
     """Decode one episode's segment to (T, H, W, 3) uint8."""
     out = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", str(t0), "-to", str(t1), "-i", str(path),
-         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
-        check=True, capture_output=True,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-ss",
+            str(t0),
+            "-to",
+            str(t1),
+            "-i",
+            str(path),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ],
+        check=True,
+        capture_output=True,
     )
     buf = np.frombuffer(out.stdout, dtype=np.uint8)
     return buf[: (len(buf) // (h * w * 3)) * h * w * 3].reshape(-1, h, w, 3)
 
 
-def check_indices(frames: pd.DataFrame, row: pd.Series, cfg: AuditCfg,
-                  state: np.ndarray, action: np.ndarray) -> list[dict]:
+def check_indices(
+    frames: pd.DataFrame, row: pd.Series, cfg: AuditCfg, state: np.ndarray, action: np.ndarray
+) -> list[dict]:
     flags = []
     fi = frames["frame_index"].to_numpy()
     if not np.array_equal(fi, np.arange(len(fi))):
         flags.append(flag("frame_index_gap", "frame_index not contiguous from 0"))
     if len(frames) != int(row["length"]):
-        flags.append(flag("length_mismatch", f"{len(frames)} frames vs meta length {row['length']}"))
+        flags.append(
+            flag("length_mismatch", f"{len(frames)} frames vs meta length {row['length']}")
+        )
     gi = frames["index"].to_numpy()
     lo, hi = int(row["dataset_from_index"]), int(row["dataset_to_index"])
     if not (len(gi) == hi - lo and gi[0] == lo and np.array_equal(gi, np.arange(lo, hi))):
@@ -83,7 +114,9 @@ def check_indices(frames: pd.DataFrame, row: pd.Series, cfg: AuditCfg,
     return flags
 
 
-def check_video(rgb: np.ndarray, expected: int, cam: str, cfg: AuditCfg, observed: dict) -> list[dict]:
+def check_video(
+    rgb: np.ndarray, expected: int, cam: str, cfg: AuditCfg, observed: dict
+) -> list[dict]:
     flags = []
     if abs(len(rgb) - expected) > cfg.frame_count_tol:
         flags.append(flag("video_short", f"{cam}: decoded {len(rgb)} vs expected {expected}"))
@@ -92,7 +125,9 @@ def check_video(rgb: np.ndarray, expected: int, cam: str, cfg: AuditCfg, observe
     luma = rgb.mean(axis=(1, 2, 3))
     black_frac = float((luma < cfg.black_luma_max).mean())
     if black_frac > cfg.black_frac_reject:
-        flags.append(flag("video_black", f"{cam}: {black_frac:.0%} frames below luma {cfg.black_luma_max}"))
+        flags.append(
+            flag("video_black", f"{cam}: {black_frac:.0%} frames below luma {cfg.black_luma_max}")
+        )
     mad = np.abs(np.diff(rgb.astype(np.int16), axis=0)).mean(axis=(1, 2, 3))
     frozen_frac = float((mad < cfg.frozen_mad_max).mean()) if len(mad) else 0.0
     observed["max_frozen_frac"] = max(observed.get("max_frozen_frac", 0.0), frozen_frac)
@@ -100,7 +135,9 @@ def check_video(rgb: np.ndarray, expected: int, cam: str, cfg: AuditCfg, observe
     if frozen_frac > cfg.frozen_frac_reject:
         flags.append(flag("video_frozen", f"{cam}: {frozen_frac:.0%} identical consecutive frames"))
     elif frozen_frac > cfg.frozen_frac_warn:
-        flags.append(flag("video_static_warn", f"{cam}: {frozen_frac:.0%} identical consecutive frames"))
+        flags.append(
+            flag("video_static_warn", f"{cam}: {frozen_frac:.0%} identical consecutive frames")
+        )
     return flags
 
 
@@ -109,7 +146,9 @@ def main():
     parser.add_argument("--dataset", type=str, required=True)
     parser.add_argument("--episodes", type=int, default=None, help="only first N episodes (dev)")
     parser.add_argument("--no_video", action="store_true", help="skip C4 decode (quick pass)")
-    parser.add_argument("--dry_run", action="store_true", help="print only, don't write audit_report.json")
+    parser.add_argument(
+        "--dry_run", action="store_true", help="print only, don't write audit_report.json"
+    )
     args = parser.parse_args()
     cfg = AuditCfg()
 
@@ -119,8 +158,15 @@ def main():
         [pd.read_parquet(f) for f in sorted((ds / "meta" / "episodes").rglob("*.parquet"))],
         ignore_index=True,
     )
-    cams = [k.removeprefix("observation.images.") for k in info["features"] if k.startswith("observation.images.")]
-    vshape = next((v["shape"] for k, v in info["features"].items() if k.startswith("observation.images.")), None)
+    cams = [
+        k.removeprefix("observation.images.")
+        for k in info["features"]
+        if k.startswith("observation.images.")
+    ]
+    vshape = next(
+        (v["shape"] for k, v in info["features"].items() if k.startswith("observation.images.")),
+        None,
+    )
     h, w = (vshape[0], vshape[1]) if vshape else (None, None)
 
     params_file = ds / "params.parquet"
@@ -145,7 +191,12 @@ def main():
     if success_by_ep and grasp_task:
         checks_run.append("C5_labels")
     elif success_by_ep:
-        checks_skipped.append({"check": "C5_labels", "reason": f"task outside the grasp taxonomy ({task_strings[:60]})"})
+        checks_skipped.append(
+            {
+                "check": "C5_labels",
+                "reason": f"task outside the grasp taxonomy ({task_strings[:60]})",
+            }
+        )
         success_by_ep = {}
     else:
         checks_skipped.append({"check": "C5_labels", "reason": "no params.parquet success column"})
@@ -179,15 +230,24 @@ def main():
         if not args.no_video:
             for cam in cams:
                 pre = f"videos/observation.images.{cam}"
-                src = (ds / "videos" / f"observation.images.{cam}"
-                       / f"chunk-{int(row[f'{pre}/chunk_index']):03d}"
-                       / f"file-{int(row[f'{pre}/file_index']):03d}.mp4")
+                src = (
+                    ds
+                    / "videos"
+                    / f"observation.images.{cam}"
+                    / f"chunk-{int(row[f'{pre}/chunk_index']):03d}"
+                    / f"file-{int(row[f'{pre}/file_index']):03d}.mp4"
+                )
                 if not src.exists():
                     flags.append(flag("video_missing", f"{cam}: {src.name}"))
                     continue
                 expected_video_frames[src] = expected_video_frames.get(src, 0) + int(row["length"])
-                rgb = decode_rgb(src, float(row[f"{pre}/from_timestamp"]),
-                                 float(row[f"{pre}/to_timestamp"]), h, w)
+                rgb = decode_rgb(
+                    src,
+                    float(row[f"{pre}/from_timestamp"]),
+                    float(row[f"{pre}/to_timestamp"]),
+                    h,
+                    w,
+                )
                 flags += check_video(rgb, int(row["length"]), cam, cfg, observed)
 
         if clean and ep in success_by_ep:
@@ -201,14 +261,19 @@ def main():
     for src, expected in expected_video_frames.items():
         got = ffprobe_frames(src)
         if got != expected:
-            dataset_flags.append(flag("video_short", f"{src.name}: {got} packets vs {expected} expected"))
+            dataset_flags.append(
+                flag("video_short", f"{src.name}: {got} packets vs {expected} expected")
+            )
 
     # C6: params sidecar
     if params is not None:
         checks_run.append("C6_params")
         have = set(params["episode_index"])
-        missing = [int(r["episode_index"]) for _, r in meta.iloc[:n].iterrows()
-                   if int(r["episode_index"]) not in have]
+        missing = [
+            int(r["episode_index"])
+            for _, r in meta.iloc[:n].iterrows()
+            if int(r["episode_index"]) not in have
+        ]
         if missing:
             dataset_flags.append(flag("params_row_missing", f"episodes {missing[:10]}"))
         if "failure_mode" in params.columns:
@@ -216,7 +281,9 @@ def main():
             if bad:
                 dataset_flags.append(flag("failure_mode_unknown", str(sorted(bad))))
         else:
-            checks_skipped.append({"check": "C6_failure_mode", "reason": "column absent (pre-injection schema)"})
+            checks_skipped.append(
+                {"check": "C6_failure_mode", "reason": "column absent (pre-injection schema)"}
+            )
         if success_by_ep:
             observed["success_rate"] = round(
                 float(np.mean([bool(v) for v in success_by_ep.values()])), 4
@@ -224,12 +291,15 @@ def main():
     else:
         checks_skipped.append({"check": "C6_params", "reason": "no params.parquet"})
 
-    report = make_report(str(ds), "dataset", cfg, episodes, checks_run, checks_skipped,
-                         dataset_flags, observed)
+    report = make_report(
+        str(ds), "dataset", cfg, episodes, checks_run, checks_skipped, dataset_flags, observed
+    )
     s = report["summary"]
-    print(f"\n=== audit {ds.name}: {s['episodes']} episodes | "
-          f"ok {s['ok']} / warn {s['warn']} / reject {s['rejected']} "
-          f"(rejection rate {s['rejection_rate']:.1%}) ===")
+    print(
+        f"\n=== audit {ds.name}: {s['episodes']} episodes | "
+        f"ok {s['ok']} / warn {s['warn']} / reject {s['rejected']} "
+        f"(rejection rate {s['rejection_rate']:.1%}) ==="
+    )
     print(f"checks run: {', '.join(checks_run)}")
     for sk in checks_skipped:
         print(f"  skipped {sk['check']}: {sk['reason']}")
@@ -238,7 +308,9 @@ def main():
     print(f"observed: {json.dumps(observed)}")
     for e in episodes:
         for f in e["flags"]:
-            print(f"  ep{e['episode_index']:05d} {f['severity'].upper():6s} {f['flag']}: {f['detail']}")
+            print(
+                f"  ep{e['episode_index']:05d} {f['severity'].upper():6s} {f['flag']}: {f['detail']}"
+            )
 
     if not args.dry_run:
         out = ds / "audit_report.json"

@@ -1,8 +1,7 @@
-# datasets & recordings (synced manually, never committed)
-datasets/
-# procedural cup registry (regenerable via gen_cups.py; synced to NFS assets/)
-assets/cups/
-assets/cups_eval/
+# local mirror of server data — synced manually to NFS, never committed.
+# holds datasets/recordings + procedural cup registry (regenerable via gen_cups.py)
+# + eval cups. Hidden from `ls` on purpose; source of truth is /lambda/nfs/hearth.
+.nfs-mirror/
 videos/*
 !videos/.gitkeep
 
@@ -20,6 +19,9 @@ logs/
 outputs/
 
 # editor/os
-.vscode/
+# Ignore personal VS Code state, but share the curated team settings below.
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 .DS_Store
 vendor/

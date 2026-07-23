@@ -8,7 +8,7 @@ torch-free; runs in the ~/.venvs/hearth-assets venv.
 """
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np

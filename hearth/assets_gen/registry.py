@@ -9,7 +9,7 @@ numpy only) — the env cfg imports passing_usd_paths at build time.
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +32,7 @@ def write_registry(out_dir: Path, entries: list[dict], meta: dict) -> dict:
     passing = [e for e in entries if e["gauntlet"]["static"]["verdict"] == "pass"]
     reg = {
         "schema_version": REGISTRY_VERSION,
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         **meta,
         "count_pass": len(passing),
         "count_reject": len(entries) - len(passing),
@@ -93,7 +93,10 @@ def coverage_stats(cups_dir: Path) -> dict:
         "count_pass": len(passing),
         "count_reject": reg["count_reject"],
         "handle_frac": frac(lambda c: c["params"]["has_handle"]),
-        "profiles": {p: frac(lambda c, p=p: c["params"]["profile"] == p) for p in ("straight", "convex", "concave")},
+        "profiles": {
+            p: frac(lambda c, p=p: c["params"]["profile"] == p)
+            for p in ("straight", "convex", "concave")
+        },
         "height_m_range": [heights[0], heights[-1]],
         "mass_kg_range": [masses[0], masses[-1]],
         "grasp_site_fits": {

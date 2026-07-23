@@ -23,7 +23,7 @@ in NOTES 2026-07-21. The load-bearing findings:
 from dataclasses import dataclass
 
 import omni.kit.commands
-from omni.physx.scripts import particleUtils, physicsUtils
+from omni.physx.scripts import particleUtils
 from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 
@@ -85,7 +85,7 @@ class FluidCfg:
 # still looks like something you would pour into a cup. Recorded per episode as
 # `fluid_color` / `fluid_color_name` so the axis is filterable like every other.
 FLUID_COLORS: dict[str, tuple[float, float, float]] = {
-    "coffee": (0.55, 0.27, 0.10),      # the previous fixed default
+    "coffee": (0.55, 0.27, 0.10),  # the previous fixed default
     "espresso": (0.20, 0.10, 0.05),
     "tea": (0.72, 0.42, 0.12),
     "orange_juice": (0.92, 0.47, 0.06),
@@ -116,8 +116,9 @@ def configure_physics_scene(stage, scene_path: str, cfg: FluidCfg) -> None:
     physx.CreateEnableExternalForcesEveryIterationAttr().Set(True)
 
 
-def add_fluid_system(stage, path: str, scene_path: str, cfg: FluidCfg,
-                     material_path: str = "/World/Looks/Fluid") -> str:
+def add_fluid_system(
+    stage, path: str, scene_path: str, cfg: FluidCfg, material_path: str = "/World/Looks/Fluid"
+) -> str:
     """Particle system + PBD material (+ optional isosurface rendering).
 
     The isosurface renders with the material bound to the PARTICLE SYSTEM, and
@@ -126,28 +127,42 @@ def add_fluid_system(stage, path: str, scene_path: str, cfg: FluidCfg,
     liquid default-white — invisible inside a light-coloured cup.
     """
     particleUtils.add_physx_particle_system(
-        stage, path, simulation_owner=scene_path,
-        particle_contact_offset=cfg.contact, fluid_rest_offset=cfg.fluid_rest,
+        stage,
+        path,
+        simulation_owner=scene_path,
+        particle_contact_offset=cfg.contact,
+        fluid_rest_offset=cfg.fluid_rest,
         max_velocity=cfg.max_velocity * cfg.U,
         solver_position_iterations=cfg.solver_position_iterations,
-        global_self_collision_enabled=True, non_particle_collision_enabled=True,
+        global_self_collision_enabled=True,
+        non_particle_collision_enabled=True,
     )
 
     created = []
     omni.kit.commands.execute(
-        "CreateAndBindMdlMaterialFromLibrary", mdl_name="OmniPBR.mdl", mtl_name="OmniPBR",
-        mtl_created_list=created, bind_selected_prims=False, select_new_prim=False)
+        "CreateAndBindMdlMaterialFromLibrary",
+        mdl_name="OmniPBR.mdl",
+        mtl_name="OmniPBR",
+        mtl_created_list=created,
+        bind_selected_prims=False,
+        select_new_prim=False,
+    )
     if created[0] != material_path:
         omni.kit.commands.execute("MovePrims", paths_to_move={created[0]: material_path})
     shader = UsdShade.Shader.Get(stage, material_path + "/Shader")
-    shader.CreateInput("diffuse_color_constant", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*cfg.color))
+    shader.CreateInput("diffuse_color_constant", Sdf.ValueTypeNames.Color3f).Set(
+        Gf.Vec3f(*cfg.color)
+    )
     shader.CreateInput("reflection_roughness_constant", Sdf.ValueTypeNames.Float).Set(0.15)
 
     particleUtils.add_pbd_particle_material(stage, material_path)
-    setter = particleUtils.AddPBDMaterialViscous if cfg.viscous else particleUtils.AddPBDMaterialWater
+    setter = (
+        particleUtils.AddPBDMaterialViscous if cfg.viscous else particleUtils.AddPBDMaterialWater
+    )
     setter(stage.GetPrimAtPath(material_path))
-    omni.kit.commands.execute("BindMaterialCommand", prim_path=path,
-                              material_path=material_path, strength=None)
+    omni.kit.commands.execute(
+        "BindMaterialCommand", prim_path=path, material_path=material_path, strength=None
+    )
     mat_path = material_path
 
     if cfg.isosurface:
@@ -155,12 +170,19 @@ def add_fluid_system(stage, path: str, scene_path: str, cfg: FluidCfg,
         # min=1.0 is the demo's value and avoids gaps in the surface.
         particleUtils.add_physx_particle_smoothing(stage, path, enabled=True, strength=0.8)
         particleUtils.add_physx_particle_anisotropy(
-            stage, path, enabled=True, scale=5.0, min=1.0, max=2.0)
+            stage, path, enabled=True, scale=5.0, min=1.0, max=2.0
+        )
         particleUtils.add_physx_particle_isosurface(
-            stage, path, enabled=True,
-            grid_spacing=cfg.fluid_rest * 1.5, surface_distance=cfg.fluid_rest * 1.6,
-            grid_filtering_passes="GSRS", grid_smoothing_radius=cfg.fluid_rest * 2.0,
-            num_mesh_smoothing_passes=4, num_mesh_normal_smoothing_passes=4)
+            stage,
+            path,
+            enabled=True,
+            grid_spacing=cfg.fluid_rest * 1.5,
+            surface_distance=cfg.fluid_rest * 1.6,
+            grid_filtering_passes="GSRS",
+            grid_smoothing_radius=cfg.fluid_rest * 2.0,
+            num_mesh_smoothing_passes=4,
+            num_mesh_normal_smoothing_passes=4,
+        )
     return mat_path
 
 
@@ -174,7 +196,9 @@ def prepare_container(stage, path: str, cfg: FluidCfg) -> int:
     yields a silently fluid-transparent container.
     """
     coll_root = stage.GetPrimAtPath(f"{path}/Collisions")
-    meshes = [p for p in Usd.PrimRange(coll_root) if p.IsA(UsdGeom.Mesh)] if coll_root.IsValid() else []
+    meshes = (
+        [p for p in Usd.PrimRange(coll_root) if p.IsA(UsdGeom.Mesh)] if coll_root.IsValid() else []
+    )
     approx = "convexHull"
     if not meshes:  # cup without baked pieces: let PhysX decompose the visual mesh
         vis = stage.GetPrimAtPath(f"{path}/Visual")
@@ -197,10 +221,10 @@ def cavity_of(cup_params: dict, cfg: FluidCfg) -> dict:
     U = cfg.U
     height = cup_params.get("height_m", 0.10) * U
     wall = cup_params.get("wall_thickness_m", 0.004) * U
-    r_min = min(cup_params.get("base_radius_m", 0.04),
-                cup_params.get("top_radius_m", 0.04)) * U
+    r_min = min(cup_params.get("base_radius_m", 0.04), cup_params.get("top_radius_m", 0.04)) * U
     return dict(
-        cx=0.0, cy=0.0,
+        cx=0.0,
+        cy=0.0,
         z0=wall + cfg.fluid_rest,
         radius=max(r_min - wall - cfg.fluid_rest, cfg.spacing),
         height=height - wall,
@@ -215,8 +239,9 @@ def fill_container(cavity: dict, cfg: FluidCfg, origin=(0.0, 0.0, 0.0), fill_hei
     """
     spacing = cfg.spacing
     radius = cavity["radius"] * cfg.fill_radius_frac
-    height = min(fill_height if fill_height is not None else cfg.fill_height * cfg.U,
-                 cavity["height"] * 0.6)
+    height = min(
+        fill_height if fill_height is not None else cfg.fill_height * cfg.U, cavity["height"] * 0.6
+    )
     n_side = max(2, int(2 * radius / spacing))
     n_up = max(2, int(height / spacing))
     offs = [(i - (n_side - 1) / 2) * spacing for i in range(n_side)]
@@ -226,9 +251,13 @@ def fill_container(cavity: dict, cfg: FluidCfg, origin=(0.0, 0.0, 0.0), fill_hei
         for dx in offs:
             for dy in offs:
                 if dx * dx + dy * dy <= r2:
-                    pts.append(Gf.Vec3f(origin[0] + cavity["cx"] + dx,
-                                        origin[1] + cavity["cy"] + dy,
-                                        origin[2] + cavity["z0"] + k * spacing))
+                    pts.append(
+                        Gf.Vec3f(
+                            origin[0] + cavity["cx"] + dx,
+                            origin[1] + cavity["cy"] + dy,
+                            origin[2] + cavity["z0"] + k * spacing,
+                        )
+                    )
     if len(pts) > cfg.max_particles:
         step = len(pts) / cfg.max_particles
         pts = [pts[int(i * step)] for i in range(cfg.max_particles)]
@@ -237,10 +266,18 @@ def fill_container(cavity: dict, cfg: FluidCfg, origin=(0.0, 0.0, 0.0), fill_hei
 
 def spawn_particles(stage, path: str, positions, system_path: str, cfg: FluidCfg) -> int:
     particleUtils.add_physx_particleset_points(
-        stage, path, positions, [Gf.Vec3f(0.0)] * len(positions),
-        [cfg.fluid_rest * 2.0] * len(positions), system_path,
-        self_collision=True, fluid=True, particle_group=0,
-        particle_mass=0.0, density=1000.0)
+        stage,
+        path,
+        positions,
+        [Gf.Vec3f(0.0)] * len(positions),
+        [cfg.fluid_rest * 2.0] * len(positions),
+        system_path,
+        self_collision=True,
+        fluid=True,
+        particle_group=0,
+        particle_mass=0.0,
+        density=1000.0,
+    )
     return len(positions)
 
 
@@ -254,15 +291,26 @@ def particles_in_bounds(points, cavity: dict, origin=(0.0, 0.0, 0.0), slack: flo
     dx = pts[:, 0] - (origin[0] + cavity["cx"])
     dy = pts[:, 1] - (origin[1] + cavity["cy"])
     z = pts[:, 2] - origin[2]
-    return int((
-        (np.hypot(dx, dy) < cavity["radius"] + slack)
-        & (z > cavity["z0"] - slack)
-        & (z < cavity["z0"] + cavity["height"])
-    ).sum())
+    return int(
+        (
+            (np.hypot(dx, dy) < cavity["radius"] + slack)
+            & (z > cavity["z0"] - slack)
+            & (z < cavity["z0"] + cavity["height"])
+        ).sum()
+    )
 
 
-def classify_particles(points, *, source_cavity, source_origin, target_cavity,
-                       target_origin, table_z, cfg, table_xy=None):
+def classify_particles(
+    points,
+    *,
+    source_cavity,
+    source_origin,
+    target_cavity,
+    target_origin,
+    table_z,
+    cfg,
+    table_xy=None,
+):
     """Mass balance over every particle: in_source / in_target / on_table / elsewhere.
 
     The original accounting counted only two things — particles inside the target
@@ -286,9 +334,11 @@ def classify_particles(points, *, source_cavity, source_origin, target_cavity,
     def _in_cavity(cav, origin, radius_scale=1.0):
         d = np.hypot(p[:, 0] - (origin[0] + cav["cx"]), p[:, 1] - (origin[1] + cav["cy"]))
         z = p[:, 2] - origin[2]
-        return ((d < cav["radius"] * radius_scale + cfg.fluid_rest)
-                & (z > cav["z0"] - cfg.fluid_rest)
-                & (z < cav["z0"] + cav["height"]))
+        return (
+            (d < cav["radius"] * radius_scale + cfg.fluid_rest)
+            & (z > cav["z0"] - cfg.fluid_rest)
+            & (z < cav["z0"] + cav["height"])
+        )
 
     in_tgt = _in_cavity(target_cavity, target_origin)
     in_src = _in_cavity(source_cavity, source_origin) & ~in_tgt
@@ -309,19 +359,34 @@ def classify_particles(points, *, source_cavity, source_origin, target_cavity,
     # inside the table footprint, and not already inside a cup. Proximity, not a
     # hard cut — that is what the old spill test got wrong.
     slab = 6.0 * cfg.fluid_rest
-    on_tbl = ((p[:, 2] > table_z - slab) & (p[:, 2] < table_z + slab)
-              & ~in_tgt & ~in_src & ~near_src & ~near_tgt)
+    on_tbl = (
+        (p[:, 2] > table_z - slab)
+        & (p[:, 2] < table_z + slab)
+        & ~in_tgt
+        & ~in_src
+        & ~near_src
+        & ~near_tgt
+    )
     if table_xy is not None:
         (x0, x1), (y0, y1) = table_xy
         on_tbl &= (p[:, 0] > x0) & (p[:, 0] < x1) & (p[:, 1] > y0) & (p[:, 1] < y1)
 
     elsewhere = ~(in_tgt | in_src | on_tbl)
-    out = {"n": n, "in_source": int(in_src.sum()), "in_target": int(in_tgt.sum()),
-           "on_table": int(on_tbl.sum()), "elsewhere": int(elsewhere.sum()),
-           # how many of the leftovers are hugging a cup wall rather than loose:
-           # if this is large, the cavity radius is what needs fixing, not the robot
-           "wall_hugging": int(((near_src | near_tgt) & ~in_src & ~in_tgt).sum())}
+    out = {
+        "n": n,
+        "in_source": int(in_src.sum()),
+        "in_target": int(in_tgt.sum()),
+        "on_table": int(on_tbl.sum()),
+        "elsewhere": int(elsewhere.sum()),
+        # how many of the leftovers are hugging a cup wall rather than loose:
+        # if this is large, the cavity radius is what needs fixing, not the robot
+        "wall_hugging": int(((near_src | near_tgt) & ~in_src & ~in_tgt).sum()),
+    }
     assert sum(out[k] for k in ("in_source", "in_target", "on_table", "elsewhere")) == n, out
-    out.update({k + "_frac": round(out[k] / n, 4)
-                for k in ("in_source", "in_target", "on_table", "elsewhere")})
+    out.update(
+        {
+            k + "_frac": round(out[k] / n, 4)
+            for k in ("in_source", "in_target", "on_table", "elsewhere")
+        }
+    )
     return out

@@ -1,0 +1,25 @@
+{
+  // ---- Shared hearth editor settings (committed; keep in sync with the CI gate) ----
+
+  // Don't auto-run `source .venv/bin/activate` in new integrated terminals.
+  // The .venv is still the right local env — activate it manually or call
+  // .venv/bin/python directly.
+  "python.terminal.activateEnvironment": false,
+
+  // Use the repo's local venv as the interpreter (matches CI's py311 target).
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+
+  // Ruff is the formatter + linter. CI runs `ruff format --check` and
+  // `ruff check`, so format-on-save keeps commits green (line-length 100,
+  // import sorting via the `I` rule set — see pyproject.toml).
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+
+  // pyproject sets line-length = 100; show the guide.
+  "editor.rulers": [100]
+}

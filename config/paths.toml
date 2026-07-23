@@ -1,0 +1,18 @@
+# hearth deployment paths — the ONE place that knows where things live on the
+# machine that runs simulation. Move the whole deployment to another server by
+# editing `nfs_root` below (or, for a one-off, exporting HEARTH_NFS_ROOT).
+#
+# Everything the code needs is derived from these roots by hearth/paths.py:
+#   assets  -> <nfs_root>/assets   (cups, hdris, pbr, props, textures)
+#   gen     -> <nfs_root>/gen
+# so in normal use you only ever touch `nfs_root`.
+#
+# `repo` and `conda_sh` describe where the code checkout and the conda install
+# live ON THE SIM BOX; they default to sensible sub-paths of nfs_root and only
+# need setting if your server lays them out differently.
+
+nfs_root = "/lambda/nfs/hearth"
+
+# Optional overrides (defaults shown). Uncomment only if your box differs.
+# repo     = "/lambda/nfs/hearth/repo"
+# conda_sh = "/lambda/nfs/hearth/miniconda3/etc/profile.d/conda.sh"

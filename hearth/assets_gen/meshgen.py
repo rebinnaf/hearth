@@ -38,8 +38,10 @@ def make_handle(p: CupParams) -> trimesh.Trimesh:
     center_x = wall_x + 0.3 * p.handle_major_m  # ring crosses the wall at two arcs
 
     ring = trimesh.creation.torus(
-        major_radius=p.handle_major_m, minor_radius=p.handle_tube_radius_m,
-        major_sections=48, minor_sections=24,
+        major_radius=p.handle_major_m,
+        minor_radius=p.handle_tube_radius_m,
+        major_sections=48,
+        minor_sections=24,
     )
     ring.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, (1, 0, 0)))
     ring.apply_translation((center_x, 0.0, handle_z))
@@ -88,7 +90,9 @@ def analytic_shell_volume(p: CupParams, segments: int = 200) -> float:
     return vol
 
 
-def decompose(mesh: trimesh.Trimesh, threshold: float = 0.12, max_hulls: int = 24) -> list[trimesh.Trimesh]:
+def decompose(
+    mesh: trimesh.Trimesh, threshold: float = 0.12, max_hulls: int = 24
+) -> list[trimesh.Trimesh]:
     """CoACD convex decomposition; the cavity must survive (gauntlet G3).
 
     Speed settings from the 2026-07-18 sweep: default MCTS took 31 s/cup;

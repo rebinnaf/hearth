@@ -1,0 +1,36 @@
+# Install once:  pip install pre-commit && pre-commit install
+# Run on demand: pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+      - id: ruff-format
+
+  # Viewer lint/format, scoped to viewer/ (runs the local pnpm scripts).
+  - repo: local
+    hooks:
+      - id: viewer-eslint
+        name: viewer eslint
+        language: system
+        files: ^viewer/.*\.(ts|tsx)$
+        entry: bash -c 'cd viewer && pnpm exec eslint --max-warnings=0 "$@"' --
+        pass_filenames: true
+      - id: viewer-prettier
+        name: viewer prettier
+        language: system
+        files: ^viewer/.*\.(ts|tsx|css|json)$
+        entry: bash -c 'cd viewer && pnpm exec prettier --check "$@"' --
+        pass_filenames: true

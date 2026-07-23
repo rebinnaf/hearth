@@ -1,0 +1,7 @@
+{
+  // Extensions VS Code will prompt teammates to install for this repo.
+  "recommendations": [
+    "charliermarsh.ruff", // Ruff linter/formatter — the Python quality gate
+    "ms-python.python" // Python language support + interpreter selection
+  ]
+}

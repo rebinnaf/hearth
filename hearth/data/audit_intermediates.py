@@ -29,8 +29,8 @@ from hearth.data.audit_common import (
     FINGERS,
     AuditCfg,
     check_labels,
-    check_tensors,
     check_teleport,
+    check_tensors,
     episode_record,
     flag,
     make_report,
@@ -40,7 +40,9 @@ from hearth.data.outcome import classify_episode, classify_righting_episode
 
 
 def check_alignment(
-    state: np.ndarray, action: np.ndarray, cfg: AuditCfg,
+    state: np.ndarray,
+    action: np.ndarray,
+    cfg: AuditCfg,
     controller_state: np.ndarray | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Both causal witnesses from check_alignment.py, as flags instead of asserts.
@@ -63,17 +65,25 @@ def check_alignment(
         t0 = int(close_steps[0])
         gap = state[:, FINGERS].sum(axis=1)
         open_gap = gap[t0]
-        pre = gap[max(0, t0 - 10): t0 + 1]
+        pre = gap[max(0, t0 - 10) : t0 + 1]
         if np.abs(pre - open_gap).max() >= 1e-4:
-            flags.append(flag("alignment_gripper",
-                              f"fingers moved before/at close cmd (t0={t0}) — actions lag observations"))
+            flags.append(
+                flag(
+                    "alignment_gripper",
+                    f"fingers moved before/at close cmd (t0={t0}) — actions lag observations",
+                )
+            )
         else:
             moving = np.flatnonzero(gap < open_gap - 1e-4)
             moving = moving[moving > t0]
             if len(moving) == 0 or moving[0] - t0 > 5:
                 lag = int(moving[0] - t0) if len(moving) else None
-                flags.append(flag("alignment_gripper",
-                                  f"fingers respond {lag} steps after close cmd (t0={t0})"))
+                flags.append(
+                    flag(
+                        "alignment_gripper",
+                        f"fingers respond {lag} steps after close cmd (t0={t0})",
+                    )
+                )
 
     # witness 2: HOME echo — action target == same-step EE pose to float
     # precision while in HOME; the ~1 cm/step HOME drift makes +-1-step
@@ -92,25 +102,41 @@ def check_alignment(
         home = slice(1, t1 - 1)
         ee = state[:, 9:12]
         err0 = np.linalg.norm(action[home, ACT_POS_SLICE] - ee[home], axis=1).mean()
-        errp = np.linalg.norm(action[home, ACT_POS_SLICE] - ee[1 + home.start: home.stop + 1], axis=1).mean()
-        errm = np.linalg.norm(action[home, ACT_POS_SLICE] - ee[home.start - 1: home.stop - 1], axis=1).mean()
+        errp = np.linalg.norm(
+            action[home, ACT_POS_SLICE] - ee[1 + home.start : home.stop + 1], axis=1
+        ).mean()
+        errm = np.linalg.norm(
+            action[home, ACT_POS_SLICE] - ee[home.start - 1 : home.stop - 1], axis=1
+        ).mean()
         if err0 >= 1e-3:
-            flags.append(flag("alignment_home_echo",
-                              f"action does not echo same-step EE pose in HOME ({err0:.2e})"))
+            flags.append(
+                flag(
+                    "alignment_home_echo",
+                    f"action does not echo same-step EE pose in HOME ({err0:.2e})",
+                )
+            )
         elif err0 * 5 >= min(errp, errm):
-            flags.append(flag("alignment_home_echo",
-                              f"same-step match not clearly better than +-1 step "
-                              f"({err0:.2e} vs {errp:.2e}/{errm:.2e})"))
+            flags.append(
+                flag(
+                    "alignment_home_echo",
+                    f"same-step match not clearly better than +-1 step "
+                    f"({err0:.2e} vs {errp:.2e}/{errm:.2e})",
+                )
+            )
     return flags, skipped
 
 
-def check_frames(rgb: np.ndarray, cam: str, recorded_stale, cfg: AuditCfg, observed: dict) -> list[dict]:
+def check_frames(
+    rgb: np.ndarray, cam: str, recorded_stale, cfg: AuditCfg, observed: dict
+) -> list[dict]:
     flags = []
     luma = rgb.reshape(len(rgb), -1).mean(axis=1)
     black_frac = float((luma < cfg.black_luma_max).mean())
     observed["min_mean_luma"] = min(observed.get("min_mean_luma", 255.0), float(luma.mean()))
     if black_frac > cfg.black_frac_reject:
-        flags.append(flag("video_black", f"{cam}: {black_frac:.0%} frames below luma {cfg.black_luma_max}"))
+        flags.append(
+            flag("video_black", f"{cam}: {black_frac:.0%} frames below luma {cfg.black_luma_max}")
+        )
     # raw sim frames repeat bit-exactly when stale — same test the recorder uses
     ident = np.array([np.array_equal(rgb[t], rgb[t - 1]) for t in range(1, len(rgb))])
     frozen_frac = float(ident.mean()) if len(ident) else 0.0
@@ -118,7 +144,9 @@ def check_frames(rgb: np.ndarray, cam: str, recorded_stale, cfg: AuditCfg, obser
     if frozen_frac > cfg.frozen_frac_reject:
         flags.append(flag("video_frozen", f"{cam}: {frozen_frac:.0%} identical consecutive frames"))
     elif frozen_frac > cfg.frozen_frac_warn:
-        flags.append(flag("video_static_warn", f"{cam}: {frozen_frac:.0%} identical consecutive frames"))
+        flags.append(
+            flag("video_static_warn", f"{cam}: {frozen_frac:.0%} identical consecutive frames")
+        )
     if recorded_stale is not None and recorded_stale > cfg.stale_frac_reject:
         flags.append(flag("stale_frames", f"{cam}: recorder stale_frame_frac={recorded_stale:.2f}"))
     return flags
@@ -128,7 +156,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--src", type=str, required=True, help="recorder output dir")
     parser.add_argument("--episodes", type=int, default=None, help="only first N episodes (dev)")
-    parser.add_argument("--dry_run", action="store_true", help="print only, don't write audit files")
+    parser.add_argument(
+        "--dry_run", action="store_true", help="print only, don't write audit files"
+    )
     parser.add_argument("--strict", action="store_true", help="exit 1 if any episode is rejected")
     args = parser.parse_args()
     cfg = AuditCfg()
@@ -139,7 +169,11 @@ def main():
     # each task family has its own outcome taxonomy for the label cross-check
     grasp_task = "pick" in meta.get("task", "")
     righting_task = "right" in meta.get("task", "")
-    eps_meta = [json.loads(line) for line in (src / "episodes.jsonl").read_text().splitlines() if line.strip()]
+    eps_meta = [
+        json.loads(line)
+        for line in (src / "episodes.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
     if args.episodes is not None:
         eps_meta = eps_meta[: args.episodes]
 
@@ -160,7 +194,9 @@ def main():
         flags = check_tensors(state, action, cfg)
         clean = not flags
         if len(state) != em["length"]:
-            flags.append(flag("length_mismatch", f"{len(state)} frames vs jsonl length {em['length']}"))
+            flags.append(
+                flag("length_mismatch", f"{len(state)} frames vs jsonl length {em['length']}")
+            )
         if clean:
             flags += check_teleport(state, cfg, observed)
             cs = data["controller_state"] if "controller_state" in data else None
@@ -184,22 +220,32 @@ def main():
         if clean and grasp_task and has_pose:
             n_outcome_checked += 1
             outcome, ev = classify_episode(
-                state, action, data["cup_pos"].astype(np.float64),
-                data["cup_quat"].astype(np.float64), success_latch=bool(success),
+                state,
+                action,
+                data["cup_pos"].astype(np.float64),
+                data["cup_quat"].astype(np.float64),
+                success_latch=bool(success),
             )
             if success is True and outcome != "success":
-                flags.append(flag("label_mismatch", f"labeled success but outcome={outcome} ({ev})"))
+                flags.append(
+                    flag("label_mismatch", f"labeled success but outcome={outcome} ({ev})")
+                )
             elif success is False and ev["held_at_end"]:
                 flags.append(flag("label_mismatch", "labeled failure but cup held at end"))
         elif clean and righting_task and has_pose and "controller_state" in data:
             n_outcome_checked += 1
             outcome, ev = classify_righting_episode(
-                state, action, data["cup_pos"].astype(np.float64),
-                data["cup_quat"].astype(np.float64), data["controller_state"],
+                state,
+                action,
+                data["cup_pos"].astype(np.float64),
+                data["cup_quat"].astype(np.float64),
+                data["controller_state"],
                 success_latch=bool(success),
             )
             if success is True and outcome != "righted":
-                flags.append(flag("label_mismatch", f"labeled success but outcome={outcome} ({ev})"))
+                flags.append(
+                    flag("label_mismatch", f"labeled success but outcome={outcome} ({ev})")
+                )
             elif success is False and outcome == "righted" and ev["end_tilt_deg"] < 10.0:
                 flags.append(flag("label_mismatch", "labeled failure but cup ends righted"))
         elif clean and grasp_task and success is not None:
@@ -214,24 +260,36 @@ def main():
     if n_outcome_checked:
         checks_run.append("I5_outcome_labels")
     elif not (grasp_task or righting_task):
-        checks_skipped.append({"check": "I5_outcome_labels", "reason": f"task {meta.get('task')!r} has no outcome taxonomy"})
+        checks_skipped.append(
+            {
+                "check": "I5_outcome_labels",
+                "reason": f"task {meta.get('task')!r} has no outcome taxonomy",
+            }
+        )
     else:
-        checks_skipped.append({"check": "I5_outcome_labels", "reason": "no cup-pose/controller-state extras in npz"})
+        checks_skipped.append(
+            {"check": "I5_outcome_labels", "reason": "no cup-pose/controller-state extras in npz"}
+        )
     observed["outcome_checked"] = n_outcome_checked
     observed["witness_skips"] = witness_skips
 
-    report = make_report(str(src), "intermediates", cfg, episodes, checks_run, checks_skipped,
-                         observed=observed)
+    report = make_report(
+        str(src), "intermediates", cfg, episodes, checks_run, checks_skipped, observed=observed
+    )
     s = report["summary"]
-    print(f"\n=== intermediates audit {src.name}: {s['episodes']} episodes | "
-          f"ok {s['ok']} / warn {s['warn']} / reject {s['rejected']} "
-          f"(rejection rate {s['rejection_rate']:.1%}) ===")
+    print(
+        f"\n=== intermediates audit {src.name}: {s['episodes']} episodes | "
+        f"ok {s['ok']} / warn {s['warn']} / reject {s['rejected']} "
+        f"(rejection rate {s['rejection_rate']:.1%}) ==="
+    )
     for sk in checks_skipped:
         print(f"  skipped {sk['check']}: {sk['reason']}")
     print(f"observed: {json.dumps(observed)}")
     for e in episodes:
         for f in e["flags"]:
-            print(f"  ep{e['episode_index']:05d} {f['severity'].upper():6s} {f['flag']}: {f['detail']}")
+            print(
+                f"  ep{e['episode_index']:05d} {f['severity'].upper():6s} {f['flag']}: {f['detail']}"
+            )
 
     if not args.dry_run:
         with (src / "audit.jsonl").open("w") as fh:

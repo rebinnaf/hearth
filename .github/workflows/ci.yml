@@ -1,0 +1,57 @@
+name: CI
+
+# NOTE: the repo has no GitHub remote yet — this workflow activates the moment
+# one is added. Both jobs are GPU-free (the Isaac Sim code is not exercised here;
+# the pytest suite and Ruff are static / CPU-only).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    name: python — ruff + pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff
+          pip install -e ".[test]"
+      - name: Ruff lint
+        run: ruff check .
+      - name: Ruff format check
+        run: ruff format --check .
+      - name: Pytest
+        run: pytest tests/
+      - name: Script-style test files
+        run: |
+          for f in test_outcome test_pour_outcome test_righting_math test_righting_outcome; do
+            python "tests/$f.py"
+          done
+
+  viewer:
+    name: viewer — eslint + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: viewer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: viewer/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm build

@@ -1,6 +1,6 @@
 """Cup-generation fixture tests (assets venv):
 
-    ~/.venvs/hearth-assets/bin/python -m pytest tests/test_cupgen.py -q
+~/.venvs/hearth-assets/bin/python -m pytest tests/test_cupgen.py -q
 """
 
 import sys
@@ -10,7 +10,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hearth.assets_gen.meshgen import analytic_shell_volume, build_cup_mesh, fill_derived, quality_check
+from hearth.assets_gen.meshgen import (
+    analytic_shell_volume,
+    build_cup_mesh,
+    fill_derived,
+    quality_check,
+)
 from hearth.assets_gen.params import RANGES, CupParams, sample_params
 from hearth.assets_gen.profile import build_profile
 
@@ -63,9 +68,17 @@ def test_cavity_probe_hardcoded():
     # gauntlet; here one canonical cup proves the probe machinery
     from hearth.assets_gen.meshgen import decompose
 
-    p = CupParams(cup_id="probe", seed=0, height_m=0.10, base_radius_m=0.035,
-                  top_radius_m=0.045, profile="straight", wall_thickness_m=0.003,
-                  has_handle=False, density_kg_m3=1500.0)
+    p = CupParams(
+        cup_id="probe",
+        seed=0,
+        height_m=0.10,
+        base_radius_m=0.035,
+        top_radius_m=0.045,
+        profile="straight",
+        wall_thickness_m=0.003,
+        has_handle=False,
+        density_kg_m3=1500.0,
+    )
     mesh = build_cup_mesh(p)
     hulls = decompose(mesh)
     probe = np.array([[0.0, 0.0, 0.06], [0.0, 0.0, 0.09]])

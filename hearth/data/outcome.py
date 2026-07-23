@@ -109,7 +109,7 @@ RIGHTING_OUTCOMES = (
     "unknown",
 )
 
-# righting controller states (mirrors righting_controller.py; kept as ints so
+# righting controller states (mirrors right_cup/controller.py; kept as ints so
 # this module stays importable without the tasks package)
 _R_CLOSE, _R_LIFT, _R_ROTATE, _R_SQUARE, _R_RELEASE = 3, 4, 5, 7, 8
 
@@ -207,8 +207,8 @@ POUR_OUTCOMES = (
 
 @dataclass
 class PourOutcomeCfg:
-    poured_frac: float = 0.60      # >= this share of particles in the target
-    underfill_frac: float = 0.15   # below this, essentially nothing arrived
+    poured_frac: float = 0.60  # >= this share of particles in the target
+    underfill_frac: float = 0.15  # below this, essentially nothing arrived
     # Spill bands. `spilled` stays the clear-failure marker at 15%; `clean_spill`
     # is the new success ceiling. Both are DELTAS over the pre-pour baseline —
     # settling alone ejects up to ~3.6% of the liquid before the robot moves, so
@@ -219,18 +219,18 @@ class PourOutcomeCfg:
     # Set from session-7 reel data: delta spill over 8 successful pours ran
     # 0.00 / 0.00 / 0.00 / 0.79 / 6.25 / 7.00 / 8.60 / 11.54 %.
     clean_spill_frac: float = 0.02
-    spill_frac: float = 0.15       # >= this share loose on the table
-    drop_z_m: float = 0.05         # source fell this far below its carry height
-    drop_tilt_deg: float = 75.0    # source lying over at the end = dropped
+    spill_frac: float = 0.15  # >= this share loose on the table
+    drop_z_m: float = 0.05  # source fell this far below its carry height
+    drop_tilt_deg: float = 75.0  # source lying over at the end = dropped
     baseline_steps: int = 5
 
 
 def classify_pour_episode(
-    in_target: np.ndarray,       # (T,) particles inside the target cavity
-    spilled: np.ndarray,         # (T,) particles loose on the table
+    in_target: np.ndarray,  # (T,) particles inside the target cavity
+    spilled: np.ndarray,  # (T,) particles loose on the table
     n_particles: int,
-    source_pos: np.ndarray,      # (T, 3) source cup root
-    source_quat: np.ndarray,     # (T, 4) wxyz
+    source_pos: np.ndarray,  # (T, 3) source cup root
+    source_quat: np.ndarray,  # (T, 4) wxyz
     success_latch: bool,
     timed_out: bool = False,
     cfg: PourOutcomeCfg | None = None,

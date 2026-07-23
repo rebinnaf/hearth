@@ -1,6 +1,6 @@
 """Fixture tests for the outcome classifier (plain asserts, no pytest needed).
 
-    ~/.venvs/hearth-lerobot/bin/python tests/test_outcome.py
+~/.venvs/hearth-lerobot/bin/python tests/test_outcome.py
 """
 
 import sys
@@ -8,7 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root (hearth not pip-installed on the Mac)
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1])
+)  # repo root (hearth not pip-installed on the Mac)
 
 from hearth.data.outcome import OutcomeCfg, classify_episode
 
@@ -47,18 +49,18 @@ def close_at(t):
     return cmd
 
 
-def test(name, expected, got, evidence):
+def check(name, expected, got, evidence):
     assert got == expected, f"{name}: expected {expected}, got {got} ({evidence})"
     print(f"  ok  {name:22s} -> {got}")
 
 
-def main():
+def test_lift_outcomes():
     cfg = OutcomeCfg()
 
     # clean success: close at t=60, lift to 12 cm, hold to the end
     s, a, p, q = make_ep(ramp(60, 70, OPEN, HOLD_GAP), close_at(60), ramp(80, 120, 0, 0.12))
     o, ev = classify_episode(s, a, p, q, success_latch=True, cfg=cfg)
-    test("success", "success", o, ev)
+    check("success", "success", o, ev)
 
     # latch fired, then gripper reopened and cup fell back to the table
     gap = ramp(60, 70, OPEN, HOLD_GAP)
@@ -69,7 +71,7 @@ def main():
     h[180:] = 0.005
     s, a, p, q = make_ep(gap, cmd, h)
     o, ev = classify_episode(s, a, p, q, success_latch=True, cfg=cfg)
-    test("success_then_drop", "success_then_drop", o, ev)
+    check("success_then_drop", "success_then_drop", o, ev)
 
     # no latch: lifted to 9 cm, cup slipped out (cmd stays closed, fingers pinch shut)
     gap = ramp(60, 70, OPEN, HOLD_GAP)
@@ -78,7 +80,7 @@ def main():
     h[130:] = 0.0
     s, a, p, q = make_ep(gap, close_at(60), h)
     o, ev = classify_episode(s, a, p, q, success_latch=False, cfg=cfg)
-    test("drop (slip)", "drop_during_lift", o, ev)
+    check("drop (slip)", "drop_during_lift", o, ev)
     assert ev["drop_cause"] == "slip", ev
 
     # no latch: lifted, gripper commanded open mid-lift (injected early release)
@@ -88,39 +90,39 @@ def main():
     cmd[135:] = 1.0
     s, a, p, q = make_ep(gap, cmd, h)
     o, ev = classify_episode(s, a, p, q, success_latch=False, cfg=cfg)
-    test("drop (released)", "drop_during_lift", o, ev)
+    check("drop (released)", "drop_during_lift", o, ev)
     assert ev["drop_cause"] == "released", ev
 
     # miss: cup never moves, fingers close on air
     s, a, p, q = make_ep(ramp(60, 70, OPEN, PINCH), close_at(60), np.zeros(T))
     o, ev = classify_episode(s, a, p, q, success_latch=False, cfg=cfg)
-    test("miss", "miss", o, ev)
+    check("miss", "miss", o, ev)
 
     # knock_over: no lift, cup ends 90 deg tipped
     s, a, p, q = make_ep(np.full(T, OPEN), np.full(T, 1.0), np.zeros(T), quat_end=TIPPED_90)
     o, ev = classify_episode(s, a, p, q, success_latch=False, cfg=cfg)
-    test("knock_over (tilt)", "knock_over", o, ev)
+    check("knock_over (tilt)", "knock_over", o, ev)
 
     # knock_over: no lift, cup shoved 8 cm sideways, still upright
     xy = np.zeros((T, 2))
     xy[100:, 0] = 0.08
     s, a, p, q = make_ep(np.full(T, OPEN), np.full(T, 1.0), np.zeros(T), xy=xy)
     o, ev = classify_episode(s, a, p, q, success_latch=False, cfg=cfg)
-    test("knock_over (shove)", "knock_over", o, ev)
+    check("knock_over (shove)", "knock_over", o, ev)
 
     # stall: nothing ever happens, state machine timed out
     s, a, p, q = make_ep(np.full(T, OPEN), np.full(T, 1.0), np.zeros(T))
     o, ev = classify_episode(s, a, p, q, success_latch=False, timed_out=True, cfg=cfg)
-    test("stall_timeout", "stall_timeout", o, ev)
+    check("stall_timeout", "stall_timeout", o, ev)
 
     # wide-cup regression (the 100ep false-positive class): gap ends only
     # 3 mm below open — must still count as held
     s, a, p, q = make_ep(ramp(60, 70, OPEN, 0.0775), close_at(60), ramp(80, 120, 0, 0.12))
     o, ev = classify_episode(s, a, p, q, success_latch=True, cfg=cfg)
-    test("success (wide cup)", "success", o, ev)
+    check("success (wide cup)", "success", o, ev)
 
     print("OUTCOME_TESTS_OK")
 
 
 if __name__ == "__main__":
-    main()
+    test_lift_outcomes()

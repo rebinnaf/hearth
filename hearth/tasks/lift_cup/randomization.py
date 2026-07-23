@@ -8,6 +8,8 @@ Fields for days 2-3 (appearance, cameras) are declared now, wired later.
 import math
 from dataclasses import dataclass
 
+from hearth import paths
+
 
 @dataclass
 class RandomizationCfg:
@@ -37,7 +39,7 @@ class RandomizationCfg:
     light_color_temp_k: tuple[float, float] = (3000.0, 7500.0)  # warm ↔ cool
     light_pos_jitter_m: float = 0.35
     # textures dir (populated on the instance; env cfg globs *.jpg at build time)
-    texture_dir: str = "/lambda/nfs/hearth/assets/textures"
+    texture_dir: str = str(paths.TEXTURES)
 
     # --- cameras (day 3, not wired yet) ---
     cam_pos_jitter_m: float = 0.03
@@ -45,15 +47,17 @@ class RandomizationCfg:
 
     # --- realism sprint (2026-07-15; wired when asset dirs are populated) ---
     # kitchen HDRI dome: per-RUN axis (global prim!) — batches vary it
-    hdri_dir: str = "/lambda/nfs/hearth/assets/hdris"
-    hdri_intensity: float = 1000.0  # Isaac dome units (~1500 was the old flat dome); sweep via HEARTH_HDRI_INTENSITY
+    hdri_dir: str = str(paths.HDRIS)
+    hdri_intensity: float = (
+        1000.0  # Isaac dome units (~1500 was the old flat dome); sweep via HEARTH_HDRI_INTENSITY
+    )
     # PBR material sets (fetch_pbr_materials.py); falls back to texture_dir JPGs
-    pbr_dir: str = "/lambda/nfs/hearth/assets/pbr"
+    pbr_dir: str = str(paths.PBR)
     # floor-ish sets that read wrong on a TABLE (checker tiles echo the old
     # synthetic grid; wood-floor planks are for dress_floor)
     table_material_exclude: tuple[str, ...] = ("Tiles074", "Tiles101", "WoodFloor043")
     # distractor props on the table (physics-ready USDs built like the cup)
-    distractor_dir: str = "/lambda/nfs/hearth/assets/props"
+    distractor_dir: str = str(paths.PROPS)
     # disjoint y-bands keep props out of the cup spawn region (cup_y = ±0.25)
     distractor_y_bands: tuple[tuple[float, float], ...] = ((0.30, 0.55), (-0.55, -0.30))
     distractor_x: tuple[float, float] = (-0.20, 0.20)

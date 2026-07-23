@@ -79,11 +79,19 @@ def main():
     t1 = int(np.flatnonzero(tgt_jump > 0.02)[0]) + 1  # first step whose target left HOME
     home = slice(1, t1 - 1)  # skip t=0 (episode-boundary step) and the jump step
     err0 = np.linalg.norm(action[home, ACT_POS] - state[home, EE_POS], axis=1).mean()
-    errp = np.linalg.norm(action[home, ACT_POS] - state[1 + home.start : home.stop + 1, EE_POS], axis=1).mean()
-    errm = np.linalg.norm(action[home, ACT_POS] - state[home.start - 1 : home.stop - 1, EE_POS], axis=1).mean()
-    print(f"\nHOME echo (t=1..{t1 - 2}): |act_t-ee_t|={err0:.2e}  vs shifted +1: {errp:.2e}, -1: {errm:.2e}")
+    errp = np.linalg.norm(
+        action[home, ACT_POS] - state[1 + home.start : home.stop + 1, EE_POS], axis=1
+    ).mean()
+    errm = np.linalg.norm(
+        action[home, ACT_POS] - state[home.start - 1 : home.stop - 1, EE_POS], axis=1
+    ).mean()
+    print(
+        f"\nHOME echo (t=1..{t1 - 2}): |act_t-ee_t|={err0:.2e}  vs shifted +1: {errp:.2e}, -1: {errm:.2e}"
+    )
     assert err0 < 1e-3, f"action does not echo same-step EE pose in HOME ({err0:.2e}) — shifted?"
-    assert err0 * 5 < min(errp, errm), "same-step match not clearly better than ±1-step — ambiguous alignment"
+    assert err0 * 5 < min(errp, errm), (
+        "same-step match not clearly better than ±1-step — ambiguous alignment"
+    )
 
     print("\nALIGNMENT_OK")
 

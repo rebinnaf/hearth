@@ -78,12 +78,16 @@ def reopen_checks(usd_path: Path, p: CupParams) -> dict:
     stage = Usd.Stage.Open(str(usd_path))
     root = stage.GetDefaultPrim()
     schemas = list(root.GetAppliedSchemas())
-    pieces = [pr for pr in stage.Traverse() if pr.GetPath().pathString.startswith("/Cup/Collisions/piece")]
+    pieces = [
+        pr for pr in stage.Traverse() if pr.GetPath().pathString.startswith("/Cup/Collisions/piece")
+    ]
     approx_ok = all(
         UsdPhysics.MeshCollisionAPI(pr).GetApproximationAttr().Get() == UsdPhysics.Tokens.convexHull
         for pr in pieces
     )
-    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.guide])
+    cache = UsdGeom.BBoxCache(
+        Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.guide]
+    )
     rng = cache.ComputeWorldBound(root).ComputeAlignedRange()
     return {
         "default_prim": root.GetPath().pathString,

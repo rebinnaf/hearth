@@ -17,10 +17,10 @@ segmented after the fact without re-simulating.
 
 from dataclasses import dataclass
 
-from hearth.tasks.pour_cup.pour_controller import (
+from hearth.tasks.pour_cup.controller import (
     CLOSE,
-    HOLD,
     DESCEND,
+    HOLD,
     HOME,
     LIFT,
     PRE_GRASP,
@@ -41,10 +41,17 @@ STAGE_NAMES = {STAGE_REORIENT: "reorient", STAGE_LIFT: "lift", STAGE_POUR: "pour
 
 # which stage each controller state belongs to
 STAGE_OF_STATE = {
-    HOME: STAGE_LIFT, PRE_GRASP: STAGE_LIFT, DESCEND: STAGE_LIFT,
-    CLOSE: STAGE_LIFT, LIFT: STAGE_LIFT,
-    TRANSPORT: STAGE_POUR, TILT: STAGE_POUR, HOLD: STAGE_POUR,
-    RETURN: STAGE_POUR, REPLACE: STAGE_POUR, RELEASE: STAGE_POUR,
+    HOME: STAGE_LIFT,
+    PRE_GRASP: STAGE_LIFT,
+    DESCEND: STAGE_LIFT,
+    CLOSE: STAGE_LIFT,
+    LIFT: STAGE_LIFT,
+    TRANSPORT: STAGE_POUR,
+    TILT: STAGE_POUR,
+    HOLD: STAGE_POUR,
+    RETURN: STAGE_POUR,
+    REPLACE: STAGE_POUR,
+    RELEASE: STAGE_POUR,
     RETREAT: STAGE_POUR,
 }
 # reorient sub-machine states (RO_BASE..RO_DONE) all belong to stage 1
@@ -54,10 +61,10 @@ STAGE_OF_STATE.update({s: STAGE_REORIENT for s in range(RO_BASE, RO_DONE + 1)})
 @dataclass
 class StageSuccessCfg:
     # --- stage 2: lift ---
-    lift_height_m: float = 0.08      # cup base above its start height
-    min_grip_gap_m: float = 0.002    # fingers not closed on air
+    lift_height_m: float = 0.08  # cup base above its start height
+    min_grip_gap_m: float = 0.002  # fingers not closed on air
     # --- stage 3: pour ---
-    min_transfer: float = 0.60       # keep in step with PourSuccessCfg
+    min_transfer: float = 0.60  # keep in step with PourSuccessCfg
     # DELTA spill over the pre-pour baseline, not the raw level — see
     # PourSuccessCfg.max_spill for the data this 0.02 was set from. Expect the
     # measured pour rate to DROP: on the session-7 reel, 4 of 8 "successful"
@@ -68,8 +75,9 @@ class StageSuccessCfg:
     max_handle_err_deg: float = 30.0  # handle within this of "away from target"
 
 
-def lift_succeeded(cup_z: float, cup_z0: float, grip_gap: float,
-                   cfg: StageSuccessCfg | None = None) -> tuple[bool, dict]:
+def lift_succeeded(
+    cup_z: float, cup_z0: float, grip_gap: float, cfg: StageSuccessCfg | None = None
+) -> tuple[bool, dict]:
     """Stage 2: cup actually raised AND still held (not squeezed out or dropped)."""
     cfg = cfg or StageSuccessCfg()
     dz = cup_z - cup_z0
@@ -78,8 +86,9 @@ def lift_succeeded(cup_z: float, cup_z0: float, grip_gap: float,
     return ok, {"lift_dz_m": round(dz, 4), "grip_gap_m": round(grip_gap, 4), "held": held}
 
 
-def pour_succeeded(in_target: int, spilled: int, n_particles: int,
-                   cfg: StageSuccessCfg | None = None) -> tuple[bool, dict]:
+def pour_succeeded(
+    in_target: int, spilled: int, n_particles: int, cfg: StageSuccessCfg | None = None
+) -> tuple[bool, dict]:
     """Stage 3: judged POST-RETREAT only.
 
     While the source cup hovers over the target its still-full contents sit
@@ -93,8 +102,9 @@ def pour_succeeded(in_target: int, spilled: int, n_particles: int,
     return ok, {"transfer_frac": round(tf, 4), "spill_frac": round(sf, 4)}
 
 
-def reorient_succeeded(handle_yaw_deg: float, target_yaw_deg: float,
-                       cfg: StageSuccessCfg | None = None) -> tuple[bool, dict]:
+def reorient_succeeded(
+    handle_yaw_deg: float, target_yaw_deg: float, cfg: StageSuccessCfg | None = None
+) -> tuple[bool, dict]:
     """Stage 1: handle ends up pointing away from the target cup."""
     cfg = cfg or StageSuccessCfg()
     err = abs((handle_yaw_deg - target_yaw_deg + 180.0) % 360.0 - 180.0)

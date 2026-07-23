@@ -14,7 +14,7 @@ report and viewer.
 
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -186,13 +186,16 @@ def check_labels(state: np.ndarray, action: np.ndarray, success, cfg: "AuditCfg"
     closed_cmd = action[:, ACT_GRIP] < 0
     open_ref = float(gap[:5].mean())  # episode starts in HOME with gripper open
     held_at_end = (
-        bool(closed_cmd[-1])
-        and cfg.min_finger_gap < gap[-1] < open_ref - cfg.open_gap_margin
+        bool(closed_cmd[-1]) and cfg.min_finger_gap < gap[-1] < open_ref - cfg.open_gap_margin
     )
     if not held_at_end:
-        flags.append(flag("label_open_at_end",
-                          f"success episode ends gap={gap[-1]:.4f} (open ref {open_ref:.4f}), "
-                          f"closed_cmd={bool(closed_cmd[-1])}"))
+        flags.append(
+            flag(
+                "label_open_at_end",
+                f"success episode ends gap={gap[-1]:.4f} (open ref {open_ref:.4f}), "
+                f"closed_cmd={bool(closed_cmd[-1])}",
+            )
+        )
     if np.any(closed_cmd[:-1] & ~closed_cmd[1:]):
         t = int(np.flatnonzero(closed_cmd[:-1] & ~closed_cmd[1:])[0]) + 1
         flags.append(flag("label_release_before_end", f"gripper reopened at t={t}"))
@@ -225,7 +228,7 @@ def make_report(
         "audit_version": AUDIT_VERSION,
         "stage": stage,  # "intermediates" | "dataset"
         "source": source,
-        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "cfg": asdict(cfg),
         "checks_run": checks_run,
         "checks_skipped": checks_skipped or [],

@@ -49,8 +49,8 @@ def good_episode(rng):
     action[T_CLOSE:, 7] = -1.0
     gap = np.full(T, OPEN, dtype=np.float32)
     resp = T_CLOSE + 2
-    gap[resp: resp + 10] = np.linspace(OPEN, HOLD_GAP, 10)
-    gap[resp + 10:] = HOLD_GAP
+    gap[resp : resp + 10] = np.linspace(OPEN, HOLD_GAP, 10)
+    gap[resp + 10 :] = HOLD_GAP
     state[:, 7] = gap / 2
     state[:, 8] = gap / 2
 
@@ -69,8 +69,9 @@ def good_episode(rng):
     rgb[:, :, :, 0] += (np.arange(T, dtype=np.uint8) % 60)[:, None, None]
     rgb += rng.integers(0, 3, size=rgb.shape, dtype=np.uint8)
 
-    return dict(state=state, action=action, cup_pos=cup_pos, cup_quat=cup_quat,
-                **{f"rgb_{CAM}": rgb})
+    return dict(
+        state=state, action=action, cup_pos=cup_pos, cup_quat=cup_quat, **{f"rgb_{CAM}": rgb}
+    )
 
 
 def main():
@@ -115,7 +116,7 @@ def main():
         elif kind == "early_fingers":
             # fingers start closing 3 steps BEFORE the command — gripper witness
             g = arrs["state"][:, 7] + arrs["state"][:, 8]
-            g[T_CLOSE - 3:] = np.concatenate(
+            g[T_CLOSE - 3 :] = np.concatenate(
                 [np.linspace(OPEN, HOLD_GAP, 10), np.full(T - T_CLOSE - 7, HOLD_GAP)]
             )
             arrs["state"][:, 7] = g / 2
@@ -123,21 +124,41 @@ def main():
 
         fname = f"episodes/episode_{i:06d}.npz"
         np.savez(out / fname, **arrs)
-        lines.append(json.dumps({
-            "episode_index": i, "file": fname, "length": T, "success": success,
-            "task": "pick up the cup (fixture)", "stale_frame_frac": {CAM: stale},
-            "params": {"fixture_kind": kind, "failure_mode": "none"},
-        }))
+        lines.append(
+            json.dumps(
+                {
+                    "episode_index": i,
+                    "file": fname,
+                    "length": T,
+                    "success": success,
+                    "task": "pick up the cup (fixture)",
+                    "stale_frame_frac": {CAM: stale},
+                    "params": {"fixture_kind": kind, "failure_mode": "none"},
+                }
+            )
+        )
 
     (out / "episodes.jsonl").write_text("\n".join(lines) + "\n")
-    (out / "meta.json").write_text(json.dumps({
-        "schema_version": 1, "fps": 50, "task": "pick up the cup (fixture)", "cameras": [CAM],
-        "image_hw": [H, W], "state_dim": 16, "action_dim": 8, "record_depth": False,
-    }))
+    (out / "meta.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "fps": 50,
+                "task": "pick up the cup (fixture)",
+                "cameras": [CAM],
+                "image_hw": [H, W],
+                "state_dim": 16,
+                "action_dim": 8,
+                "record_depth": False,
+            }
+        )
+    )
     print(f"FIXTURE_OK: {len(defects)} episodes -> {out}")
-    print("expected: ep0 ok · ep1 nan_state · ep2 teleport_ee · ep3 video_frozen+stale_frames"
-          " · ep4 video_black(+frozen) · ep5 label_mismatch · ep6 alignment_home_echo"
-          " · ep7 alignment_gripper")
+    print(
+        "expected: ep0 ok · ep1 nan_state · ep2 teleport_ee · ep3 video_frozen+stale_frames"
+        " · ep4 video_black(+frozen) · ep5 label_mismatch · ep6 alignment_home_echo"
+        " · ep7 alignment_gripper"
+    )
 
 
 if __name__ == "__main__":

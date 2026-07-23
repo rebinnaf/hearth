@@ -6,12 +6,12 @@ gym.register(
     id="Hearth-Right-Cup-v0",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
-    kwargs={"env_cfg_entry_point": f"{__name__}.right_cup_env_cfg:HearthRightCupEnvCfg"},
+    kwargs={"env_cfg_entry_point": f"{__name__}.env:HearthRightCupEnvCfg"},
 )
 
 gym.register(
     id="Hearth-Right-Cup-Play-v0",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
-    kwargs={"env_cfg_entry_point": f"{__name__}.right_cup_env_cfg:HearthRightCupEnvCfg_PLAY"},
+    kwargs={"env_cfg_entry_point": f"{__name__}.env:HearthRightCupEnvCfg_PLAY"},
 )

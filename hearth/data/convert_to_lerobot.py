@@ -24,10 +24,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root (hearth not installed in the lerobot env)
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2])
+)  # repo root (hearth not installed in the lerobot env)
 
 from hearth.data.audit_common import AuditCfg, load_verdicts, make_report, write_report
 
@@ -36,30 +37,51 @@ STATE_NAMES = (
     + ["finger_joint_1", "finger_joint_2"]
     + ["ee_pos_x", "ee_pos_y", "ee_pos_z", "ee_quat_w", "ee_quat_x", "ee_quat_y", "ee_quat_z"]
 )
-ACTION_NAMES = ["ee_pos_x", "ee_pos_y", "ee_pos_z", "ee_quat_w", "ee_quat_x", "ee_quat_y", "ee_quat_z", "gripper"]
+ACTION_NAMES = [
+    "ee_pos_x",
+    "ee_pos_y",
+    "ee_pos_z",
+    "ee_quat_w",
+    "ee_quat_x",
+    "ee_quat_y",
+    "ee_quat_z",
+    "gripper",
+]
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Convert recorder intermediates to LeRobotDataset v3.")
+    parser = argparse.ArgumentParser(
+        description="Convert recorder intermediates to LeRobotDataset v3."
+    )
     parser.add_argument("--src", type=str, required=True, help="intermediate dir (recorder output)")
     parser.add_argument("--out", type=str, required=True, help="dataset output dir")
     parser.add_argument("--repo_id", type=str, default="hearth/lift-cup")
     parser.add_argument("--overwrite", action="store_true", help="delete an existing --out first")
     parser.add_argument(
-        "--vcodec", type=str, default="libsvtav1",
+        "--vcodec",
+        type=str,
+        default="libsvtav1",
         help="video codec (h264_nvenc is faster but visibly softer at 256² — NOTES.md week 3)",
     )
-    parser.add_argument("--start", type=int, default=0, help="first episode index (for parallel sharding)")
+    parser.add_argument(
+        "--start", type=int, default=0, help="first episode index (for parallel sharding)"
+    )
     parser.add_argument("--end", type=int, default=None, help="one past the last episode index")
     parser.add_argument(
-        "--audit", type=str, default="auto", choices=("auto", "require", "off"),
+        "--audit",
+        type=str,
+        default="auto",
+        choices=("auto", "require", "off"),
         help="consume stage-1 verdicts (<src>/audit.jsonl): auto = use if present, "
-             "require = abort when missing, off = ignore",
+        "require = abort when missing, off = ignore",
     )
     parser.add_argument(
-        "--label_policy", type=str, default="keep", choices=("keep", "relabel", "reject"),
+        "--label_policy",
+        type=str,
+        default="keep",
+        choices=("keep", "relabel", "reject"),
         help="what to do with label_mismatch episodes: keep (ship, flags visible in the "
-             "report), relabel success from the classified outcome, or reject them",
+        "report), relabel success from the classified outcome, or reject them",
     )
     args = parser.parse_args()
 
@@ -72,8 +94,10 @@ def main():
 
     verdicts = {} if args.audit == "off" else load_verdicts(src)
     if args.audit == "require" and not verdicts:
-        raise SystemExit(f"--audit require but no audit.jsonl in {src} — "
-                         f"run `python -m hearth.data.audit_intermediates --src {src}` first")
+        raise SystemExit(
+            f"--audit require but no audit.jsonl in {src} — "
+            f"run `python -m hearth.data.audit_intermediates --src {src}` first"
+        )
 
     if out.exists():
         if not args.overwrite:
@@ -131,8 +155,11 @@ def main():
         if mismatch and args.label_policy == "relabel" and rec.get("outcome") is not None:
             new_success = rec["outcome"] == "success"
             if new_success != success:
-                print(f"RELABELED episode {ep['episode_index']}: success {success} -> {new_success} "
-                      f"(outcome={rec['outcome']})", flush=True)
+                print(
+                    f"RELABELED episode {ep['episode_index']}: success {success} -> {new_success} "
+                    f"(outcome={rec['outcome']})",
+                    flush=True,
+                )
                 relabeled.append(ep["episode_index"])
                 success = new_success
         try:
@@ -157,7 +184,9 @@ def main():
         # params_json keeps full fidelity
         promoted = pd.json_normalize(ep["params"]).iloc[0].to_dict() if ep["params"] else {}
         if rec is not None and rec.get("outcome") is not None and "outcome" not in promoted:
-            promoted["outcome"] = rec["outcome"]  # older recordings: outcome known only to the audit
+            promoted["outcome"] = rec[
+                "outcome"
+            ]  # older recordings: outcome known only to the audit
         params_rows.append(
             {
                 # index within THIS dataset (skips shift it) — the join key for the loader.
@@ -172,7 +201,11 @@ def main():
         )
         if rec is not None:
             shipped_records.append(
-                {**rec, "episode_index": len(params_rows) - 1, "source_episode_index": ep["episode_index"]}
+                {
+                    **rec,
+                    "episode_index": len(params_rows) - 1,
+                    "source_episode_index": ep["episode_index"],
+                }
             )
         print(f"converted episode {ep['episode_index']} ({length} frames)", flush=True)
     if skipped:
@@ -184,24 +217,37 @@ def main():
         # run (audit_dataset.py) overwrites this with its own report.
         summary_file = src / "audit_summary.json"
         stage1 = json.loads(summary_file.read_text()) if summary_file.exists() else None
-        report = make_report(str(src), "conversion", AuditCfg(), shipped_records,
-                             stage1["checks_run"] if stage1 else ["stage1_verdicts"],
-                             stage1["checks_skipped"] if stage1 else None)
+        report = make_report(
+            str(src),
+            "conversion",
+            AuditCfg(),
+            shipped_records,
+            stage1["checks_run"] if stage1 else ["stage1_verdicts"],
+            stage1["checks_skipped"] if stage1 else None,
+        )
         if stage1:
             report["cfg"] = stage1["cfg"]
         n_skip = len(audit_rejected) + len(label_rejected) + len(skipped)
-        report["summary"].update({
-            "source_episodes": len(episodes),
-            "skipped": {"convert_error": skipped, "audit_reject": audit_rejected,
-                        "label_reject": label_rejected},
-            "relabeled": relabeled,
-            "label_policy": args.label_policy,
-            "rejection_rate": round(n_skip / len(episodes), 4),
-        })
+        report["summary"].update(
+            {
+                "source_episodes": len(episodes),
+                "skipped": {
+                    "convert_error": skipped,
+                    "audit_reject": audit_rejected,
+                    "label_reject": label_rejected,
+                },
+                "relabeled": relabeled,
+                "label_policy": args.label_policy,
+                "rejection_rate": round(n_skip / len(episodes), 4),
+            }
+        )
         write_report(out / "audit_report.json", report)
-        print(f"AUDIT_REPORT: {n_skip}/{len(episodes)} source episodes dropped "
-              f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)}), "
-              f"{len(relabeled)} relabeled", flush=True)
+        print(
+            f"AUDIT_REPORT: {n_skip}/{len(episodes)} source episodes dropped "
+            f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)}), "
+            f"{len(relabeled)} relabeled",
+            flush=True,
+        )
 
     if not params_rows:
         # every episode in this slice was rejected/skipped — leave a marker and
@@ -209,12 +255,18 @@ def main():
         # hub lookups and crashes; convert_parallel drops empty shards but still
         # merges this shard's rejection accounting from its audit report)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "EMPTY_SHARD").write_text(json.dumps(
-            {"audit_reject": audit_rejected, "label_reject": label_rejected, "errors": skipped}))
+        (out / "EMPTY_SHARD").write_text(
+            json.dumps(
+                {"audit_reject": audit_rejected, "label_reject": label_rejected, "errors": skipped}
+            )
+        )
         if verdicts:
             write_audit_report()
-        print(f"EMPTY_SHARD_OK: 0 of {len(episodes)} episodes survived "
-              f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)})", flush=True)
+        print(
+            f"EMPTY_SHARD_OK: 0 of {len(episodes)} episodes survived "
+            f"(audit {len(audit_rejected)}, label {len(label_rejected)}, error {len(skipped)})",
+            flush=True,
+        )
         return
 
     dataset.finalize()

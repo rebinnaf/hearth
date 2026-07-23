@@ -1,6 +1,6 @@
 """Fixture tests for the pour outcome classifier (plan-1 Part B, step 6).
 
-    ~/.venvs/hearth-lerobot/bin/python tests/test_pour_outcome.py
+~/.venvs/hearth-lerobot/bin/python tests/test_pour_outcome.py
 """
 
 import sys
@@ -32,7 +32,7 @@ def make(in_target_end, spill_end, tilt_end=110.0, z_end=CARRY_Z, peak_target=No
     peak = in_target_end if peak_target is None else peak_target
     in_target = np.concatenate([np.zeros(T // 3), ramp(0, peak, T - T // 3)])
     if peak != in_target_end:  # liquid arrived then left again
-        in_target[-T // 6:] = ramp(peak, in_target_end, T // 6)
+        in_target[-T // 6 :] = ramp(peak, in_target_end, T // 6)
     spilled = np.concatenate([np.zeros(T // 3), ramp(0, spill_end, T - T // 3)])
     source_pos = np.zeros((T, 3))
     source_pos[:, 2] = np.concatenate([np.full(T // 2, CARRY_Z), ramp(CARRY_Z, z_end, T - T // 2)])
@@ -45,15 +45,24 @@ def check(name, expect, **kw):
     timed_out = kw.pop("timed_out", False)
     in_target, spilled, pos, quat = make(**kw)
     got, ev = classify_pour_episode(
-        in_target, spilled, N, pos, quat, success_latch=latch, timed_out=timed_out,
-        cfg=PourOutcomeCfg())
+        in_target,
+        spilled,
+        N,
+        pos,
+        quat,
+        success_latch=latch,
+        timed_out=timed_out,
+        cfg=PourOutcomeCfg(),
+    )
     ok = got == expect
-    print(f"{'PASS' if ok else 'FAIL'}  {name:22s} expect={expect:15s} got={got:15s} "
-          f"transfer={ev['transfer_frac']:.2f} spill={ev['spill_frac']:.2f} tilt={ev['end_tilt_deg']}")
+    print(
+        f"{'PASS' if ok else 'FAIL'}  {name:22s} expect={expect:15s} got={got:15s} "
+        f"transfer={ev['transfer_frac']:.2f} spill={ev['spill_frac']:.2f} tilt={ev['end_tilt_deg']}"
+    )
     return ok
 
 
-def main():
+def test_pour_outcomes():
     results = [
         # clean pour: most of the liquid lands in the target, nothing on the table
         check("clean pour", "poured", in_target_end=900, spill_end=0),
@@ -75,19 +84,26 @@ def main():
         # poured straight past the target
         check("missed target", "missed_target", in_target_end=50, spill_end=800),
         # robot lost the cup: ends low and lying over
-        check("dropped source", "dropped_source", in_target_end=100, spill_end=600,
-              tilt_end=100.0, z_end=0.02),
+        check(
+            "dropped source",
+            "dropped_source",
+            in_target_end=100,
+            spill_end=600,
+            tilt_end=100.0,
+            z_end=0.02,
+        ),
         # nothing happened at all
-        check("stalled", "stall_timeout", in_target_end=0, spill_end=0,
-              tilt_end=0.0, timed_out=True),
+        check(
+            "stalled", "stall_timeout", in_target_end=0, spill_end=0, tilt_end=0.0, timed_out=True
+        ),
         # success latch wins even when transfer sits under the bar
         check("latch overrides", "poured", in_target_end=500, spill_end=0, success_latch=True),
         # arrived then sloshed back out of the target
         check("transient fill", "underfilled", in_target_end=300, spill_end=0, peak_target=800),
     ]
     print(f"\n{sum(results)}/{len(results)} fixtures pass")
-    return 0 if all(results) else 1
+    assert all(results), f"{sum(results)}/{len(results)} pour fixtures pass"
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    test_pour_outcomes()
