@@ -36,10 +36,18 @@ vs. cup placement), then M4 gauntlet / M5 dataset.
 
 ## Now
 
-- **Active task:** pouring → [`milestones/dataset-generation/pouring-report.md`](milestones/dataset-generation/pouring-report.md)
-- **Next action:** target the nearest clear-zone edge (caps the reorient twist
-  ~135°, lifting the handled-cup pool rate) + robust-tilt work; that would also
-  raise the handleless rate and re-enable geometry randomization.
+- **Active task:** SO-101 scripted-vs-RL datasets → [`milestones/so101-robot/so101-scripted-vs-rl-plan.md`](milestones/so101-robot/so101-scripted-vs-rl-plan.md)
+  (branch **`so101-bringup`** — work there, not main). Read
+  [`so101-lift-controller-report.md`](milestones/so101-robot/so101-lift-controller-report.md)
+  for the exact resume point.
+- **Next action:** Track A step A1 — apply the measured jaw-center `body_offset` to
+  the SO-101 IK action (the probe in `hearth/scripts/so101/grasp_probe.py` prints
+  `BODY_OFFSET_LOCAL` at the grasp pose; set it as `body_offset.pos` in
+  `so101/env.py`, re-run probe → expect first lift). Then A2–A5 (controller →
+  run.py → rate → dataset), then Track B (RL primary, cuRobo alternative), then the
+  Track C comparison.
+- **Paused (resume after SO-101):** pouring → [`milestones/dataset-generation/pouring-report.md`](milestones/dataset-generation/pouring-report.md)
+  — next was clear-zone-edge targeting + robust-tilt.
 
 ## Key facts a new session needs
 

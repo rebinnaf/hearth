@@ -25,13 +25,24 @@ from isaaclab_tasks.utils import parse_env_cfg
 
 import hearth.tasks  # noqa: F401
 
-GRASP_Z_ENV = [0.02, 0.035, 0.05]
-X_OFF = [0.0, 0.02, 0.035]
+GRASP_Z_ENV = [0.03]
+X_OFF = [0.0]
 BASE = torch.tensor([0.12, 0.0, 0.0])
 
 
 def _r(t, n=3):
     return [round(float(x), n) for x in t]
+
+
+def quat_to_R(q):  # wxyz -> 3x3 rotation matrix (torch)
+    w, x, y, z = q
+    return torch.tensor(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
 
 
 def main():
@@ -81,6 +92,19 @@ def main():
         corr = grasp_base + resid
         hold(act(corr, 1.0), 40)  # CORRECT
         err = float(torch.linalg.norm(ee_env() - grasp_env))
+        # --- measure the jaw-opening center as a body_offset in gripper_link's local frame ---
+        robot = scene["robot"]
+        bn = robot.data.body_names
+        gl = bn.index("gripper_link")
+        mj = bn.index("moving_jaw_so101_v1_link")
+        gl_pos = robot.data.body_pos_w[0, gl].cpu()
+        gl_quat = robot.data.body_quat_w[0, gl].cpu()
+        mj_pos = robot.data.body_pos_w[0, mj].cpu()
+        jaw_center_w = 0.5 * (gl_pos + mj_pos)  # midpoint of fixed side + moving jaw
+        off_world = jaw_center_w - gl_pos
+        R = quat_to_R(gl_quat)
+        off_local = R.T @ off_world  # express in gripper_link local frame
+        print(f"    BODY_OFFSET_LOCAL={_r(off_local,4)}  (jaw center rel. gripper_link)", flush=True)
         hold(act(corr, -1.0), 40)  # CLOSE
         hold(act(lift_base + resid, -1.0), 55)  # LIFT
         cup1 = (obj.data.root_pos_w[0] - origin).cpu()

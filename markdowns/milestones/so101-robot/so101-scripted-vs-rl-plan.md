@@ -48,13 +48,20 @@ Finishes the current M3 work, then generates.
 - [ ] **A5. Generate + audit + card.** Batch a few hundred episodes; run audits;
       write the card. Deliverable: a reviewable dataset.
 
-## Track B — RL policy → `hearth-lift-cup-so101-rl`
+## Track B — learned/automated policy → `hearth-lift-cup-so101-rl`
+
+Two candidate approaches to automating the expert (both kill the hand-scripting
+problem; they differ in *how*). **B-RL is primary; B-cuRobo is the fallback /
+second comparator** if RL stalls on reward shaping — or, budget permitting, run
+both and add a third column to the comparison.
+
+### B-RL (primary): joint-space PPO on the env's existing rewards
 
 The env is *already* an Isaac Lab RL environment: `LiftEnvCfg` (`ManagerBasedRLEnvCfg`)
 ships the grasp-lift reward (`reaching_object`, `lifting_object` w=15,
 `object_goal_tracking`, smoothness penalties) and Isaac Lab has `rsl_rl`/`rl_games`/
 `skrl` installed. We've been ignoring the reward and scripting instead — Track B
-turns it on.
+turns it on. The policy *learns* the controller and all its details from reward.
 
 - [ ] **B1. Joint-space RL action.** Give the SO-101 a joint-space action variant
       (policy outputs the 6 joint targets — no IK, no frame/offset headaches; the
@@ -68,6 +75,25 @@ turns it on.
 - [ ] **B4. Generate dataset.** Roll the policy out (with the same randomization) →
       record joint-space episodes (D3) → audits + card. *(Optional stretch: distill
       to a vision student for the real deployment path — teacher→student.)*
+
+### B-cuRobo (alternative): GPU motion-planned expert, no learning
+
+[cuRobo](https://curobo.org) (NVIDIA) is a GPU-accelerated motion-generation
+library: give it the robot's URDF + the grasp pose, and it plans collision-free,
+smooth, jerk-optimized joint trajectories — **automating the controller without
+either scripting *or* training**. No reward shaping, deterministic, and its
+trajectories are typically smoother/servo-friendlier than both scripted and raw-RL.
+Cost: a new dependency (install into the `hearth` env), and it still needs a grasp
+*pose* chosen (from the cup pose — simple for a cylindrical cup).
+
+- [ ] **Bc1. Install + load the SO-101 URDF** into cuRobo; verify FK matches sim.
+- [ ] **Bc2. Plan pick trajectories** (pre-grasp → grasp → lift) to the canonical
+      cup; execute in sim via joint-position actions; measure success.
+- [ ] **Bc3. Generate dataset** the same way as B4 (joint-space D3, audits, card).
+
+**When to use which:** try B-RL first (it's the alphago-sim thesis and needs no new
+deps). Fall back to — or additionally run — B-cuRobo if PPO won't converge within
+budget, or to get a third data point: *scripted vs learned vs planned*.
 
 ## Track C — Compare (the actual deliverable)
 
