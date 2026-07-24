@@ -38,6 +38,11 @@ _SO101_USD = str(_REPO_ROOT / "assets" / "so101" / "so101.usd")
 
 # The 5 pose DOF (excludes `gripper`). See assets/so101/PROVENANCE.md.
 _ARM_JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
+# D2 (M3): the 3 proximal joints place the EE via IK (3 joints -> 3-D point);
+# the 2 wrist joints set the grasp orientation via joint targets (the 5-DOF arm
+# can't command orientation through IK). See so101-lift-controller-plan.md.
+_PROXIMAL = ["shoulder_pan", "shoulder_lift", "elbow_flex"]
+_WRIST = ["wrist_flex", "wrist_roll"]
 
 # --- SO-101 articulation (FIRST-CUT — tuned on instance, B3) -----------------
 # init_state pose: a mild reach-forward/down home; effort from STS3215 forcerange
@@ -107,16 +112,23 @@ class HearthLiftCupSO101EnvCfg(LiftEnvCfg):
         # --- SO-101 robot-code (articulation + actions + command body) ---
         self.scene.robot = SO101_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
-        # 5 DOF cannot hit an arbitrary EE orientation -> POSITION-only IK (3-dim
-        # command). This is the core kinematic difference from the Franka env.
+        # D2 split: position-IK on the 3 PROXIMAL joints places the EE (3 joints ->
+        # 3-D point); the 2 wrist joints are driven separately (below) to set the
+        # grasp orientation the 5-DOF arm cannot command through IK.
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
-            joint_names=_ARM_JOINTS,
+            joint_names=_PROXIMAL,
             body_name=SO101.ee_body,  # gripper_frame_link
             controller=DifferentialIKControllerCfg(
                 command_type="position", use_relative_mode=False, ik_method="dls"
             ),
             body_offset=DifferentialInverseKinematicsActionCfg.OffsetCfg(pos=[0.0, 0.0, 0.0]),
+        )
+        # wrist orientation: absolute joint targets for wrist_flex + wrist_roll
+        self.actions.wrist_action = mdp.JointPositionActionCfg(
+            asset_name="robot",
+            joint_names=_WRIST,
+            use_default_offset=False,  # command absolute joint angles
         )
         # single revolute jaw (not a symmetric parallel gripper): open/close = joint
         # targets. Range from URDF ~[-0.175, 1.745]; refine after import.
@@ -130,6 +142,21 @@ class HearthLiftCupSO101EnvCfg(LiftEnvCfg):
 
         # --- shared, robot-agnostic scene (cup, randomization, dressing, cameras) ---
         apply_shared_scene(self, cup=CUP, rand=RAND, robot_facts=SO101)
+
+        # D1 (M3): the SO-101 reaches a closer zone than the Franka (reach probe:
+        # env-local x 0.22-0.47 from the (0.12,0,0.05) edge-mount). Move the cup into
+        # it and pin it — M3 is single canonical config; M5 re-adds randomization.
+        _cup_z = CUP.pos[2]
+        self.scene.object.init_state.pos = (0.28, 0.0, _cup_z)
+        self.events.reset_object_position.params["pose_range"] = {
+            "x": (0.0, 0.0),
+            "y": (0.0, 0.0),
+            "z": (0.0, 0.0),
+            "yaw": (0.0, 0.0),
+        }
+        # canonical config = fixed cup: drop the prestartup scale randomization too
+        if hasattr(self.events, "cup_scale"):
+            del self.events.cup_scale
 
         # --- SO-101 robot-code: end-effector frame ---
         marker_cfg = FRAME_MARKER_CFG.copy()
