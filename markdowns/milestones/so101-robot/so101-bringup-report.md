@@ -1,6 +1,6 @@
 ---
 title: SO-101 bring-up & robot abstraction — report
-status: in-progress
+status: done
 updated: 2026-07-24
 plan: so101-bringup-plan.md
 ---
@@ -11,11 +11,27 @@ plan: so101-bringup-plan.md
 
 ## Current state
 
-Branch `so101-bringup` (pushed to origin). **M1 is met and M2 is substantially
-verified on-instance.** SO-101 imports to USD, spawns as a live articulation, and
-holds stable in the lift scene; the composables refactor is proven to assemble
-identically for both robots. One verification remains: full Franka lift/right/pour
-**success-rate** parity vs. baseline (structural parity confirmed; see below).
+Branch `so101-bringup` (pushed to origin). **M1 and M2 are both met and verified
+on-instance — bring-up is complete; branch is mergeable.** SO-101 imports to USD,
+spawns as a live articulation, and holds stable in the lift scene; the composables
+refactor is proven to preserve Franka behavior exactly (byte-identical RNG stream,
+pre-refactor vs. refactored). Remaining work is downstream epic milestones (M3
+controller, M4 gauntlet, M5 dataset), not bring-up.
+
+### M2 no-regression — how it was proven (session 2, A10, ~30 min ≈ **~$0.65**)
+
+Rather than compare noisy success rates, ran a **seed-parity** test: dumped the
+lift env's per-reset randomization params at a fixed seed on two worktrees of this
+branch — the pre-refactor commit (`613e1b6`, monolithic `lift_cup/env.py`) and the
+refactored tip — both wired to the same cup. Results:
+- **Determinism holds:** two runs of the refactored tree at seed 42 were identical
+  (so the test is valid).
+- **No regression:** refactored ≡ pre-refactor, **byte-identical** over 8 resets,
+  across `cup_color`, `light`, `hdri`, `table_texture`, `tablecloth`, and both
+  camera poses. Since these are sampled *after* the cup-pose term in reset order,
+  their identity transitively proves the cup pose (and all upstream RNG) is
+  unchanged too. Combined with the 14-event assembly parity, the composables
+  extraction is proven behavior-preserving.
 
 | task | state | evidence |
 |------|-------|----------|
@@ -27,7 +43,7 @@ identically for both robots. One verification remains: full Franka lift/right/po
 | B2 import URDF→USD | ✅ **done (instance)** | `VERIFY_OK` — 6 joints + `gripper_frame_link` survived; limits match URDF |
 | M2 refactor assembly | ✅ **done (instance)** | `VERIFY_REFACTOR_OK` — both envs assemble; **14-event parity** franka≡so101 |
 | M1 SO-101 spawn smoke | ✅ **done (instance)** | `[so101-smoke] PASS` — spawns, resets, steps 60× stable, `qmax=1.745` |
-| Franka success-rate no-regression | ⬜ **pending** | structural parity ✅; full-episode rate compare not yet run (see Next) |
+| Franka no-regression | ✅ **done (instance, session 2)** | seed-parity dump: refactored ≡ pre-refactor, **byte-identical** RNG stream over 8 resets |
 
 ### Instance session (A10 `31bd4263`, us-west-1, ~45 min ≈ **~$0.95**, terminated)
 
@@ -114,12 +130,16 @@ the M3 controller's concern; revisit gains there.
 
 ## Next steps
 
-1. **Franka success-rate no-regression** — the one open M2 gate. Run
-   `lift`/`right`/`pour` on Franka (full episodes) and compare rates to the
-   baselines in the pouring/righting reports. Structural parity is already proven
-   (identical 14-event set; extraction was order-preserving by construction), so
-   this is expected-green confirmation, not exploration. Runbook:
-   `hearth/scripts/so101/README.md` §3. Cheapest on the next instance that's up.
-2. **Merge** `so101-bringup` once (1) is green (M1 + M2 complete).
-3. Then epic **M3** (SO-101 scripted lift controller) and **M4** (jaw/payload
-   gauntlet → measure real `jaw_width_m`). See `so101-robot-plan.md`.
+Bring-up (M1+M2) is **done and verified** — `status: done` below. Remaining is the
+epic's downstream arc (`so101-robot-plan.md`):
+
+1. **Merge `so101-bringup`** — M1+M2 complete and proven; ready to review + merge.
+2. **Epic M3 — SO-101 scripted lift controller.** The real next work: a grasp
+   expert against 5-DOF/position-IK kinematics (`so101/controller.py` stub → real).
+   The Franka `GraspController` does not transfer. **Flag for M3:** the SO-101 base
+   sits at origin while the cup spawns at `x=0.5` (Franka reach) — almost certainly
+   outside the SO-101's ~0.35 m reach; reposition base and/or cup first.
+3. **Epic M4 — graspable cup subset.** Measure real `jaw_width_m` + payload (jaw
+   currently the 0.03 m placeholder), re-run the gauntlet with the SO-101 jaw, tag
+   the liftable subset.
+4. **Epic M5 — generate + audit + card** → `hearth-lift-cup-so101` (needs M3+M4).

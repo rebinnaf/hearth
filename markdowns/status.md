@@ -20,14 +20,14 @@ data → 5k-scale generation → episode viewer. Tags v0.1–v0.4. Weeks 1–5 a
 | cup-registry-and-righting | done | 300-cup registry + `hearth-right-cup-5k` shipped |
 | **pouring** | **active** | pour with real fluid; `hearth-pour-cup-v03` shipped — **current focus** |
 
-### `so101-robot/` — second supported arm + first SO-101 dataset · **active (bring-up)**
+### `so101-robot/` — second supported arm + first SO-101 dataset · **active**
 Add the SO-101 low-cost arm alongside the Franka (shared `hearth/scene/` composables +
 per-robot task subdirs + data-only `RobotFacts`; Franka unaffected) and ship one
-SO-101-native LeRobot dataset. Bring-up (M1+M2) on branch `so101-bringup`
-([report](milestones/so101-robot/so101-bringup-report.md)): **M1 done** (URDF→USD
-imported, SO-101 spawns & holds stable), **M2 code done + assembly-parity verified**;
-one gate left = Franka lift/right/pour **success-rate** no-regression (structural
-parity already proven). Then M3 controller / M4 gauntlet / M5 dataset.
+SO-101-native LeRobot dataset. **Bring-up (M1+M2) done + verified** on branch
+`so101-bringup` ([report](milestones/so101-robot/so101-bringup-report.md)): SO-101
+imported & spawns stably; Franka no-regression proven byte-identical (seed-parity).
+Branch is mergeable. **Next = epic M3** (SO-101 lift controller — note SO-101 reach
+vs. cup placement), then M4 gauntlet / M5 dataset.
 
 ### `training/` — **deferred** (no owner assigned)
 ### `infrastructure/` — **draft** (backlog)

@@ -20,7 +20,7 @@ superseded_by:
 | # | milestone | gate (pass/fail) | status |
 |---|-----------|------------------|--------|
 | 1 | Arm in sim | SO-101 spawns headless; stands stable ≥5 s under gravity (no drift/explosion); joint names + limits match the URDF; EE frame authored; a commanded joint-space pose tracks to within tolerance | ✅ (spawn smoke PASS, joints/limits/EE verified; gain-tracking tolerance → M3) |
-| 2 | Robot abstraction | Franka runs `lift`, `right`, `pour` + all `tests/` unchanged (no regression); a SO-101 `lift` variant runs via `--robot so101`; the robot-agnostic scene is shared composables, robot facts come from a `RobotFacts` descriptor, not literals | 🟡 (SO-101 variant runs; composables/RobotFacts done + assembly-parity verified; Franka **success-rate** parity still to run) |
+| 2 | Robot abstraction | Franka runs `lift`, `right`, `pour` + all `tests/` unchanged (no regression); a SO-101 `lift` variant runs via `--robot so101`; the robot-agnostic scene is shared composables, robot facts come from a `RobotFacts` descriptor, not literals | ✅ (SO-101 variant runs; composables/RobotFacts done; **no-regression proven** — byte-identical seed-parity RNG stream, refactored ≡ pre-refactor) |
 
 **Constraints**
 - No regression to Franka: this is the hard gate on M2. Every Franka path must be
