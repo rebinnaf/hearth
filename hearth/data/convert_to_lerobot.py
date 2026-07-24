@@ -31,6 +31,7 @@ sys.path.insert(
 )  # repo root (hearth not installed in the lerobot env)
 
 from hearth.data.audit_common import AuditCfg, load_verdicts, make_report, write_report
+from hearth.robots import FRANKA
 
 STATE_NAMES = (
     [f"joint_pos_{i}" for i in range(1, 8)]
@@ -131,7 +132,7 @@ def main():
         fps=meta["fps"],
         root=out,
         features=features,
-        robot_type="franka",
+        robot_type=FRANKA.robot_type,
         vcodec=args.vcodec,
     )
 

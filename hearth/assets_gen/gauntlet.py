@@ -16,8 +16,11 @@ import trimesh
 from hearth.assets_gen.meshgen import analytic_shell_volume, quality_check
 from hearth.assets_gen.params import RANGES, CupParams
 from hearth.assets_gen.profile import floor_thickness, outer_radius
+from hearth.robots import FRANKA
 
-FRANKA_OPENING_M = 0.080
+# jaw opening — single source of truth is the robot descriptor. G4 filters cups by
+# this; epic M4 makes it a per-robot parameter (SO-101 jaw is much smaller).
+FRANKA_OPENING_M = FRANKA.jaw_width_m
 GRASP_FIT_M = 0.075  # leave a few mm of finger travel
 HANDLE_ENTRY_MIN_M = 0.020  # finger must fit through the handle opening
 MAX_HULL_VOLUME_RATIO = 1.9  # decomposition bloat cap (sweep showed ~1.6 typical)

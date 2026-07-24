@@ -60,7 +60,7 @@ import hearth.tasks  # noqa: F401
 from hearth.assets_gen.registry import cup_params_by_usd
 from hearth.data.outcome import classify_righting_episode
 from hearth.data.recorder import EpisodeRecorder
-from hearth.tasks.lift_cup.events import param_store
+from hearth.scene.events import param_store
 from hearth.tasks.right_cup.controller import (
     CLOSE,
     HOME,

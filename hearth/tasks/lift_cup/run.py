@@ -76,7 +76,7 @@ import hearth.tasks  # noqa: F401
 from hearth.data.outcome import classify_episode
 from hearth.data.recorder import EpisodeRecorder
 from hearth.tasks.lift_cup.controller import CLOSE, HOME, GraspCfg, GraspController
-from hearth.tasks.lift_cup.events import param_store
+from hearth.scene.events import param_store
 from hearth.tasks.lift_cup.success import SuccessCfg, SuccessTracker
 
 
