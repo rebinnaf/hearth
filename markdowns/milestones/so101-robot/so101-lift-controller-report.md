@@ -48,24 +48,54 @@ Re-split to differential IK on `[shoulder_pan, shoulder_lift, elbow_flex]` +
   reaches down to the cup (a horizontal wrist maxed `shoulder_lift` and stalled at
   z=0.22 — the reach-coupling the plan flagged).
 
-### The remaining gap (step 2 blocker)
-Best attempt (wf=1.0, target 2 cm below cup center): gripper straight down,
-**reach_err ~2.4 cm — but a systematic ~2 cm FORWARD (x) offset** puts the jaws
-just in front of the cup, knocking it (cup ends at z=0) instead of bracketing it.
-Likely the `gripper_frame_link` frame → actual jaw-tip vector has an x-component
-when the gripper is pitched, and/or DLS damping undershoot. **Not yet a lift.**
+### Step 2 — extensive grasp iteration (~16 on-instance attempts); still not lifting
+Chased the grasp through several real issues (each fix baked into `so101/env.py`):
+
+1. **D2 re-split abandoned.** IK-on-3-proximal + fixed wrist *floored the low reach*
+   at z≈0.07 (a locked wrist can't help the arm reach down) — couldn't get to the
+   cup. **Reverted to 5-joint position IK** (reaches precisely; natural orientation
+   ~down). Data stays joint-space (D3) and it generalizes, so this is fine.
+2. **Base was too high.** The `0.05` raise set the arm's low-reach floor ~1:1 →
+   lowered the clamp to **table height `(0.12,0,0.0)`**.
+3. **Wrong EE target (the big one).** `gripper_frame_link` — which I'd used for the
+   IK and EE frame since bring-up — is a **TCP frame ~10 cm *beyond* the gripper**,
+   not between the fingers. So every attempt placed a phantom point at the cup while
+   the real jaws sat 8 cm away. **Retargeted IK + ee_frame to `gripper_link`** (the
+   jaw base). Jaws now reach cup height.
+4. **Cup too wide** for the ~3 cm jaw → **scaled the cup 0.35** (2.9 cm wide). Firmer
+   grip (stiffness 60, full close −0.17).
+
+**Where it stands:** the jaws now reach the cup and *nudge* it (cup stays on the
+table at z≈0.014 instead of being launched) — but a residual **~3.5 cm forward (x)
+jaw offset** means they close just in front of the cup. Naive x-compensation made
+IK reach *worse* (targets pulled toward the base are harder to hit). **No lift yet.**
+Video of the closest attempt saved (`so101_grasp_fail.mp4`).
+
+**Diagnosis / clear next step:** the fix is a proper **grasp-point `body_offset`** on
+the IK action — measure the jaw-opening center relative to `gripper_link` (from the
+`gripper_link`/`moving_jaw` body positions the probe already dumps) and set that as
+the IK `body_offset.pos`, so commanding the cup pose puts the *jaw center* on the cup
+(not `gripper_link`, which is ~3.5 cm behind the opening). Then the closed-loop
+descend nets a lift. This is a calibration, not a mystery — but it wants eyes on the
+video + a measured offset, so I stopped here rather than burn more instance time
+blind.
 
 ## Next steps
 
-1. **Close the 2 cm gap (finish step 2).** Compensate the forward-x offset
-   (target x back ~2 cm, or model the `gripper_frame_link`→jaw-tip vector at the
-   grasp wrist angle); confirm the jaws bracket the cup body and a close+lift raises
-   it. Iterate wrist_flex / grasp-z / grip force. *This is where a lift first happens.*
-2. **Build `SO101LiftController`** (step 3) once a hand-scripted grasp lifts:
-   same state machine as Franka, `compute()` returns `[ee_pos(3), gripper,
-   wrist_flex, wrist_roll]` in the **alphabetical** action order above.
+1. **Calibrate the grasp `body_offset` (finishes step 2 → first lift).** From a
+   probe run, read `gripper_link` and `moving_jaw` body positions at the grasp pose,
+   compute the jaw-opening center in `gripper_link`'s local frame, set it as the IK
+   action `body_offset.pos`. Re-run the grasp probe — expect a lift. Watch the video
+   to confirm the jaws bracket the cup.
+2. **Build `SO101LiftController`** (step 3): same state machine as Franka;
+   closed-loop descend (re-command target+residual) to null IK undershoot;
+   `compute()` returns `[ee_pos(3), gripper]` (act_dim=4; the 5-joint-IK revision
+   dropped the explicit wrist).
 3. Wire `run.py --robot so101` off `--smoke`; record joint-space state/action (D3).
-4. Tune to ≥60% (M3 gate).
+4. Tune to ≥60% (M3 gate) → then M5-lite dataset.
 
-**Instance cost this session:** M3 probe A10 ~1 h ≈ ~$1.3 (reach probe + 4 grasp
-iterations). Two prior sessions (bring-up, M2 gate) ≈ ~$1.6. Running epic total ≈ ~$2.9.
+**Config now in `so101/env.py`:** base `(0.12,0,0)`, cup pinned `(0.28,0,·)` scaled
+`0.35`, 5-joint IK on `gripper_link`, grip stiffness 60 / close −0.17.
+
+**Instance cost:** this session (M3 grasp, ~16 iterations) ~$2. Prior: bring-up +
+M2-gate + M3-probe ≈ ~$2.9. **Running epic total ≈ ~$4.9.**
