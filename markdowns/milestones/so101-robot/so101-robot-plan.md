@@ -86,6 +86,14 @@ there. Pouring/righting on SO-101 are explicitly downstream of a working lift.
 - [ ] **4. Generate + audit + card** — run the standard batched pipeline on the
       subset, both audit stages, write the dataset card. Verified by M5.
 
+**Scripted-vs-RL comparison (spans M3→M5).** Rather than only hand-script the
+expert, we produce the SO-101 lift dataset **two ways — scripted and RL — and
+compare** (`so101-scripted-vs-rl-plan.md`). This is the concrete one-task pilot of
+the `alphago-sim` thesis (can a learned policy replace scripted controllers for
+data generation?). Track A (scripted) reuses M3→M5; Track B (RL) trains a
+joint-space PPO policy on the env's already-present lift rewards; Track C compares
+success, trajectory quality, generalization, and cost-to-build.
+
 **Sequencing / instance note.** M1 (URDF→USD import) is **instance work** — the
 Isaac Lab URDF importer needs Kit; it can't run on the Mac. M2 (the abstraction
 refactor) is Mac-side and unit-testable, and can proceed in parallel once the
