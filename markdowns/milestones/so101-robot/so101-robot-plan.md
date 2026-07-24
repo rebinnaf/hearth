@@ -50,9 +50,9 @@ there. Pouring/righting on SO-101 are explicitly downstream of a working lift.
 
 | # | milestone | gate (pass/fail) | status |
 |---|-----------|------------------|--------|
-| 1 | **Arm in sim** — URDF→USD import, `ArticulationCfg` + tuned actuators | Spawns; stands stable ≥5 s under gravity; joint limits/EE frame correct; a joint-space pose command tracks to target | ⬜ |
-| 2 | **Robot abstraction** — shared `hearth/scene/` composables + per-robot task subdirs + a data-only `RobotFacts` | Franka runs every existing task/test unchanged (no regression); SO-101 `lift` selectable via `--robot so101` | ⬜ |
-| 3 | **SO-101 controller** — scripted expert for lift-cup on SO-101 kinematics | Single canonical config, single canonical cup, ≥60% lift success | ⬜ |
+| 1 | **Arm in sim** — URDF→USD import, `ArticulationCfg` + tuned actuators | Spawns; stands stable ≥5 s under gravity; joint limits/EE frame correct; a joint-space pose command tracks to target | ✅ (bring-up) |
+| 2 | **Robot abstraction** — shared `hearth/scene/` composables + per-robot task subdirs + a data-only `RobotFacts` | Franka runs every existing task/test unchanged (no regression); SO-101 `lift` selectable via `--robot so101` | ✅ (bring-up; no-regression proven) |
+| 3 | **SO-101 controller** — scripted expert for lift-cup on SO-101 kinematics | Single canonical config, single canonical cup, ≥60% lift success | ⬜ ([plan](so101-lift-controller-plan.md)) |
 | 4 | **Graspable cup subset** — re-run gauntlet with SO-101 jaw + payload envelope | A named subset of the registry passes SO-101 grasp/lift gauntlet; count reported | ⬜ |
 | 5 | **Ship dataset** — randomized generation at scale + audits + card | `hearth-lift-cup-so101` shipped: LeRobot-v3, two-stage audits pass, dataset card with coverage + SO-101 caveats | ⬜ |
 
@@ -63,11 +63,13 @@ there. Pouring/righting on SO-101 are explicitly downstream of a working lift.
 
 ## Steps (the arc; each milestone gets its own `-plan.md` as it's picked up)
 
-- [ ] **1. Bring-up** — `so101-bringup-plan.md` (M1 + M2). Get the arm into Isaac
-      Lab and make the codebase robot-agnostic without breaking Franka.
-- [ ] **2. Lift controller** — a scripted lift expert against SO-101 kinematics
-      (differential IK where reachable; joint-space fallback for the orientation
-      the 5-DOF arm can't express). Verified by the M3 success bar.
+- [x] **1. Bring-up** — `so101-bringup-plan.md` (M1 + M2). **Done** — arm imported
+      & spawns stably; codebase robot-agnostic (composables + `RobotFacts`), Franka
+      no-regression proven byte-identical. Branch `so101-bringup`.
+- [ ] **2. Lift controller** — `so101-lift-controller-plan.md` (M3). A scripted lift
+      expert against SO-101 kinematics (position-IK on the 3 proximal joints +
+      joint-space wrist orientation the 5-DOF arm can't express via IK). Verified by
+      the M3 success bar.
 - [ ] **3. Cup subset gauntlet** — extend `hearth/assets_gen/gauntlet.py` G4 to a
       configurable jaw width; add a lift/payload dynamic check; tag the SO-101
       subset in the registry. Verified by M4.
