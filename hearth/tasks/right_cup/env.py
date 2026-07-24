@@ -16,7 +16,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass
 
 from hearth.assets_gen.registry import passing_usd_paths
-from hearth.tasks.lift_cup.env import HearthLiftCupEnvCfg
+from hearth.tasks.lift_cup.franka.env import HearthLiftCupEnvCfg
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 # instance keeps assets on NFS, not inside the repo copy — override via env

@@ -9,7 +9,20 @@ import argparse
 from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser(description="Scripted cup-grasp episodes with success logging.")
-parser.add_argument("--task", type=str, default="Hearth-Lift-Cup-v0")
+parser.add_argument("--task", type=str, default=None, help="gym id (default: derived from --robot)")
+parser.add_argument(
+    "--robot",
+    type=str,
+    default="franka",
+    choices=["franka", "so101"],
+    help="which arm: selects the task variant + controller (so101 is spawn-only, M2)",
+)
+parser.add_argument(
+    "--smoke",
+    action="store_true",
+    help="spawn-only smoke: reset + step zero actions + assert the arm stays finite/bounded "
+    "(the SO-101 M2 gate; no grasp — that is epic M3). Forced on for --robot so101.",
+)
 parser.add_argument("--num_envs", type=int, default=1)
 parser.add_argument("--episodes", type=int, default=5, help="total episodes across all envs")
 parser.add_argument("--fixed", action="store_true", help="disable cup spawn randomization")
@@ -54,6 +67,12 @@ parser.add_argument(
 )
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+# derive the gym id from --robot when --task is not given; SO-101 has no scripted
+# grasp controller yet (epic M3), so it only runs the spawn smoke.
+if args_cli.task is None:
+    args_cli.task = "Hearth-Lift-Cup-SO101-v0" if args_cli.robot == "so101" else "Hearth-Lift-Cup-v0"
+if args_cli.robot == "so101":
+    args_cli.smoke = True
 if args_cli.cam_res:
     import os
 
@@ -75,9 +94,36 @@ from isaaclab_tasks.utils import parse_env_cfg
 import hearth.tasks  # noqa: F401
 from hearth.data.outcome import classify_episode
 from hearth.data.recorder import EpisodeRecorder
-from hearth.tasks.lift_cup.controller import CLOSE, HOME, GraspCfg, GraspController
+from hearth.robots import ROBOTS
 from hearth.scene.events import param_store
 from hearth.tasks.lift_cup.success import SuccessCfg, SuccessTracker
+
+# the scripted grasp controller is Franka-only (SO-101's is epic M3); import it
+# only on the Franka path so a missing/stub SO-101 controller can't break the smoke.
+if args_cli.robot == "franka":
+    from hearth.tasks.lift_cup.franka.controller import CLOSE, HOME, GraspCfg, GraspController
+
+
+def spawn_smoke(env, steps: int = 60):
+    """M2 spawn-only gate: reset + hold zero actions; assert the arm stays finite
+    and bounded (joint limits keep a spawned-but-idle arm from exploding). Proves
+    the env constructs, resets, and steps end-to-end — not that it grasps."""
+    device = env.unwrapped.device
+    num_envs = env.unwrapped.num_envs
+    act_dim = env.unwrapped.action_manager.total_action_dim
+    robot = env.unwrapped.scene["robot"]
+    for _ in range(steps):
+        env.step(torch.zeros((num_envs, act_dim), device=device))
+    q = robot.data.joint_pos
+    qmax = float(q.abs().max())
+    ok = bool(torch.isfinite(q).all()) and qmax < 1e3
+    print(
+        f"[so101-smoke] steps={steps} envs={num_envs} act_dim={act_dim} "
+        f"joints_finite_bounded={ok} qmax={qmax:.3f}",
+        flush=True,
+    )
+    assert ok, "SPAWN SMOKE FAILED: robot joints non-finite or exploded"
+    print("[so101-smoke] PASS — env spawns, resets, and steps stably", flush=True)
 
 
 def collect_params(env, env_id: int) -> dict:
@@ -139,6 +185,14 @@ def main():
         )
     env.reset()
 
+    # M2 spawn-only gate (default for --robot so101): prove the env wires end-to-end
+    # without the Franka grasp controller, then exit. No success bar (that is M3).
+    if args_cli.smoke:
+        spawn_smoke(env)
+        env.close()
+        simulation_app.close()
+        return
+
     scene = env.unwrapped.scene
     device = env.unwrapped.device
     num_envs = env.unwrapped.num_envs
@@ -152,8 +206,9 @@ def main():
     )
     controller = GraspController(grasp_cfg, num_envs, step_dt, device)
     tracker = SuccessTracker(SuccessCfg(), num_envs, device)
-    finger_joint_ids, _ = scene["robot"].find_joints("panda_finger.*")
-    arm_joint_ids, _ = scene["robot"].find_joints("panda_joint.*")
+    _facts = ROBOTS[args_cli.robot]
+    finger_joint_ids, _ = scene["robot"].find_joints(_facts.gripper_joints)
+    arm_joint_ids, _ = scene["robot"].find_joints(_facts.arm_joints)
 
     recorder = None
     if args_cli.record:

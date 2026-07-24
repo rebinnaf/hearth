@@ -12,47 +12,21 @@ action terms, command body, EE frame) live here. The SO-101 variant lives in
 `markdowns/milestones/so101-robot/so101-bringup-plan.md`.
 """
 
-from pathlib import Path
-
 from isaaclab.controllers.differential_ik_cfg import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.utils import configclass
 
-# repo root (this file: <root>/hearth/tasks/lift_cup/env.py)
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-
 from isaaclab_tasks.manager_based.manipulation.lift import mdp
 from isaaclab_tasks.manager_based.manipulation.lift.lift_env_cfg import LiftEnvCfg
 
 from hearth.robots import FRANKA
 from hearth.scene import apply_shared_scene
-from hearth.tasks.lift_cup.randomization import RandomizationCfg
+from hearth.tasks.lift_cup.common import CUP, RAND
 
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 from isaaclab_assets.robots.franka import FRANKA_PANDA_HIGH_PD_CFG  # isort: skip
-
-
-@configclass
-class CupCfg:
-    """Cup asset tunables (Day 3-4 knobs live here, not inline)."""
-
-    # our wrapper asset: YCB mug reference + physics layered on top
-    # (built by hearth/scripts/build_cup_asset.py — bundled YCB USDs are visual-only)
-    usd_path: str = str(_REPO_ROOT / "assets" / "cup" / "cup.usd")
-    # spawn pose: on the table, inside the Franka's comfortable IK zone
-    # low spawn = short drop: a taller drop tips the (top-light, handle-off-center)
-    # mug on ~25% of landings
-    pos: tuple[float, float, float] = (0.5, 0.0, 0.036)
-    rot: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
-    # SM_Mug_A2 body is ~9.2 cm wide at scale 1; 0.65 gives ~6 cm (gripper opens 8 cm)
-    scale: tuple[float, float, float] = (0.65, 0.65, 0.65)
-    mass_kg: float = 0.3
-
-
-CUP = CupCfg()
-RAND = RandomizationCfg()
 
 
 @configclass
