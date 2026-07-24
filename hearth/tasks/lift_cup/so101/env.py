@@ -64,11 +64,12 @@ SO101_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        # D1 (M3): edge-mounted, raised clamp — like a real SO-101 bolted to the
-        # near table edge, reaching forward(+x)/down onto the cup. Tabletop is z=0,
-        # x in [0.1, 0.9]; base clamps at the near edge, raised ~5 cm. FIRST GUESS —
-        # the reach probe (M3 step 1) refines this and the cup pose together.
-        pos=(0.12, 0.0, 0.05),
+        # D1 (M3): edge-mounted clamp at ~table height — like a real SO-101 bolted
+        # to the near table edge, reaching forward(+x)/down onto the cup. Tabletop is
+        # z=0, x in [0.1, 0.9]. NOTE: the base height sets the arm's LOW-reach limit
+        # ~1:1 — the 0.05 raise put the EE floor at z~0.07 (above a 3.6 cm cup), so
+        # the clamp sits at table level so the gripper can reach the cup body.
+        pos=(0.12, 0.0, 0.0),
         joint_pos={
             "shoulder_pan": 0.0,
             "shoulder_lift": -0.5,
@@ -91,8 +92,8 @@ SO101_CFG = ArticulationCfg(
             joint_names_expr=["gripper"],
             effort_limit_sim=3.35,
             velocity_limit_sim=10.0,
-            stiffness=10.0,  # FIRST-CUT
-            damping=0.5,  # FIRST-CUT
+            stiffness=60.0,  # firmer grip to hold the cup (was 10)
+            damping=1.0,
         ),
     },
 )
@@ -112,23 +113,21 @@ class HearthLiftCupSO101EnvCfg(LiftEnvCfg):
         # --- SO-101 robot-code (articulation + actions + command body) ---
         self.scene.robot = SO101_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
-        # D2 split: position-IK on the 3 PROXIMAL joints places the EE (3 joints ->
-        # 3-D point); the 2 wrist joints are driven separately (below) to set the
-        # grasp orientation the 5-DOF arm cannot command through IK.
+        # D2 (revised): position-only IK on ALL 5 arm joints. The re-split (IK on 3
+        # proximal + fixed wrist) let us AIM the gripper but floored the low reach at
+        # z~0.07 (a locked wrist can't help the arm reach down) — it couldn't get to a
+        # 3.6 cm cup. 5-joint IK reaches the cup precisely (<1 cm, reach probe) and the
+        # natural orientation there is ~75-85 deg down — enough to grasp a symmetric
+        # cup. Orientation is uncontrolled but position generalizes; data stays
+        # joint-space (D3). See so101-lift-controller-report.md.
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(
             asset_name="robot",
-            joint_names=_PROXIMAL,
-            body_name=SO101.ee_body,  # gripper_frame_link
+            joint_names=_ARM_JOINTS,
+            body_name="gripper_link",  # the JAW base (gripper_frame_link is a TCP 10cm out — bad grasp ref)
             controller=DifferentialIKControllerCfg(
                 command_type="position", use_relative_mode=False, ik_method="dls"
             ),
             body_offset=DifferentialInverseKinematicsActionCfg.OffsetCfg(pos=[0.0, 0.0, 0.0]),
-        )
-        # wrist orientation: absolute joint targets for wrist_flex + wrist_roll
-        self.actions.wrist_action = mdp.JointPositionActionCfg(
-            asset_name="robot",
-            joint_names=_WRIST,
-            use_default_offset=False,  # command absolute joint angles
         )
         # single revolute jaw (not a symmetric parallel gripper): open/close = joint
         # targets. Range from URDF ~[-0.175, 1.745]; refine after import.
@@ -136,9 +135,9 @@ class HearthLiftCupSO101EnvCfg(LiftEnvCfg):
             asset_name="robot",
             joint_names=["gripper"],
             open_command_expr={"gripper": 1.5},
-            close_command_expr={"gripper": -0.1},
+            close_command_expr={"gripper": -0.17},  # full close (URDF lower ~-0.175)
         )
-        self.commands.object_pose.body_name = SO101.ee_body
+        self.commands.object_pose.body_name = "gripper_link"
 
         # --- shared, robot-agnostic scene (cup, randomization, dressing, cameras) ---
         apply_shared_scene(self, cup=CUP, rand=RAND, robot_facts=SO101)
@@ -157,6 +156,10 @@ class HearthLiftCupSO101EnvCfg(LiftEnvCfg):
         # canonical config = fixed cup: drop the prestartup scale randomization too
         if hasattr(self.events, "cup_scale"):
             del self.events.cup_scale
+        # the SO-101 gripper is small (~3 cm jaw) vs the Franka's 8 cm — the shared
+        # cup is too wide to grasp. Shrink it to fit (M4 does this properly via a
+        # graspable subset; for M3's single canonical config, just scale it down).
+        self.scene.object.spawn.scale = (0.35, 0.35, 0.35)
 
         # --- SO-101 robot-code: end-effector frame ---
         marker_cfg = FRAME_MARKER_CFG.copy()
@@ -168,7 +171,7 @@ class HearthLiftCupSO101EnvCfg(LiftEnvCfg):
             visualizer_cfg=marker_cfg,
             target_frames=[
                 FrameTransformerCfg.FrameCfg(
-                    prim_path="{ENV_REGEX_NS}/Robot/" + SO101.ee_body,
+                    prim_path="{ENV_REGEX_NS}/Robot/gripper_link",
                     name="end_effector",
                     offset=OffsetCfg(pos=[0.0, 0.0, 0.0]),
                 ),
