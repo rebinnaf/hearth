@@ -46,68 +46,103 @@ SO-101 has no such command. Solving the grasp orientation is the substance of M3
 - Repo conventions: tunables in a `GraspCfg`-style dataclass; `--headless` /
   `--num_envs`.
 
-## The two design decisions to make first (up front, before coding the controller)
+## Sim-to-real is the north star (drives every decision below)
 
-### D1 — Reach: reposition the cup (and/or the base)
-Bring-up left the SO-101 base at the origin with the cup at Franka's `x=0.5`, almost
-certainly outside the SO-101's ~0.35 m reach. Fix before anything else. Recommended:
-**move the cup into the reachable zone** (a SO-101-specific spawn pose, e.g. `x≈0.2`)
-via a robot-specific override in `so101/env.py` after `apply_shared_scene`, rather
-than moving the base (keeps the base/table/pedestal geometry the shared scene
-already dresses). Validate the exact reachable pose with the M1 kinematics probe
-(step 1). Open: does the cup also need to move in `y`/height for a comfortable
-grasp azimuth?
+The endgame is running the learned policy on a **physical SO-101**. That reframes
+"good" away from "easiest in sim" toward "produces data a policy can deploy on the
+real arm." Two facts anchor everything:
+- The real SO-101 is driven by **joint-position commands to its 6 STS3215 servos**;
+  the whole LeRobot SO-101 ecosystem records `state`/`action` as those 6 joint
+  positions and policies output joint targets straight to the servos (no on-robot
+  IK). SO-ARM100 ships **no IK solver** — control is joint-space (leader-follower).
+- So the scripted expert may *compute* however it likes, but the **dataset must
+  record joint-space** to transfer, and the recorded motion must be smooth and
+  servo-achievable.
 
-### D2 — Orientation: how the gripper is aimed at the cup
-The epic's own hint — "differential IK where reachable; joint-space fallback for the
-orientation the 5-DOF arm can't express." Recommended decomposition to validate:
-- **position-IK on the 3 proximal joints** (`shoulder_pan`, `shoulder_lift`,
-  `elbow_flex`) to place the *wrist* at the reach point (3 joints → 3-D point, no
-  redundancy), **plus**
-- **joint-space control of `wrist_flex` + `wrist_roll`** to set the gripper
-  orientation (e.g. jaw-down for a top-down grasp), **plus** the gripper joint.
+## The three design decisions (settled — 2026-07-24)
 
-That means the current `so101/env.py` action (position-IK on *all 5* arm joints)
-gets **re-split** into an IK term on the 3 proximal joints + a `JointPositionAction`
-on the 2 wrist joints. This is the concrete M2→M3 change to the action space, and
-the biggest technical risk — validate the split reaches + orients before building
-the full state machine. (Fallback if the split is unreliable: a fully joint-space
-keyframed trajectory tuned for the single canonical cup — cruder but the M3 gate is
-deliberately single-config so it's acceptable.)
+### D1 — Reach: **edge-mounted, raised base** (option 3)
+Mount the arm the way a real SO-101 is clamped: at the near table edge, base raised
+slightly above the tabletop, reaching **forward and down** onto the cup. Not just
+realistic-looking — it keeps the arm-relative-to-table geometry and camera
+viewpoints close to the physical rig, which is what visual sim-to-real needs. This
+means `so101/env.py` sets the base `init_state.pos` to an edge/raised pose (and, if
+needed, adjusts the pedestal it sits on); the cup then spawns in the forward-down
+reachable zone. Match the real clamp height/offset once the physical rig exists.
+(Rejected: moving only the cup while the base floats at origin — less realistic;
+moving the base mid-table — visually wrong + wider sim-to-real gap.)
+
+### D2 — Orientation/control: **differential IK on 3 proximal + joint-space wrist** (option 1)
+- **Differential IK on the 3 proximal joints** (`shoulder_pan`, `shoulder_lift`,
+  `elbow_flex`) places the *wrist* at the reach point (3 joints → 3-D point), **plus**
+- **joint-space control of `wrist_flex` + `wrist_roll`** to aim the gripper
+  (forward-down/jaw-down), **plus** the gripper joint.
+
+Chosen for **data quality**: it yields clean, explicit, servo-realistic joint
+trajectories *and* generalizes across cup poses (the IK adapts), so M5 gets diverse,
+deployable data. Rejected alternatives and why: **5-DOF pose-IK least-squares** —
+jerky/unrealistic joints when orientation is unreachable; **single keyframe
+trajectory** — no cup-pose generalization, so a trained policy is useless on a real
+desk (this kills the MVP-first shortcut — we build for M5 from the start);
+**analytic IK** — cleaner still, but SO-ARM100 ships no solver and hand-rolling it
+isn't worth it up front (revisit only if differential-IK trajectories prove jerky).
+This re-splits the current `so101/env.py` action (position-IK on *all 5* joints)
+into an IK term on the 3 proximal joints + a `JointPositionAction` on the 2 wrist
+joints — the concrete M2→M3 action change, and the biggest technical risk (validate
+in the probe before building the full state machine).
+
+### D3 — Data space: **record joint-space (6-DOF), not EE poses**
+The SO-101 dataset records `observation.state` and `action` as the **6 joint
+positions/targets** (LeRobot SO-101 convention) — a deliberate departure from the
+Franka data's EE-IK actions, and the single most important thing for real transfer.
+Lands mainly in M5's recorder/`convert_to_lerobot` path, but decided now because it
+constrains M3: the controller's output and what the recorder logs must both be the
+6 joint targets. (Franka data is unaffected — this is the SO-101 layout only.)
 
 ## Steps
 
 Each is instance-bound (needs Kit) unless noted; interleave Mac-side edits with
 instance probes so the GPU never idles (see bring-up report for the two-env drill).
 
-- [ ] **1. Reach probe + cup placement (D1).** On instance: spawn SO-101, sweep
-      candidate cup poses, command the EE to each via position-IK, record reach
-      error. Pick a canonical reachable cup pose; set it as the SO-101 override in
-      `so101/env.py`. *Verified by:* EE reaches the grasp point < tolerance.
-- [ ] **2. Action re-split + orientation probe (D2).** Re-split the SO-101 action
-      into IK(3 proximal) + jointpos(wrist_flex, wrist_roll) + gripper. Probe: place
-      the wrist at the cup and drive the wrist joints to a jaw-down pose; confirm
-      the jaw brackets the cup. *Verified by:* gripper closes on the cup and holds
-      under a test lift. (If unreliable → fallback keyframe trajectory.)
+- [ ] **1. Edge-mount + reach/orientation probe (D1+D2).** Set the SO-101 base to an
+      edge/raised clamp pose in `so101/env.py`. On instance: sweep candidate cup
+      poses in the forward-down zone, command the EE to each, record reach error
+      **and the natural wrist orientation** at each. Pick the canonical reachable cup
+      pose; confirm the forward-down grasp orientation is holdable within the wrist
+      range. *Verified by:* EE reaches the grasp point < tolerance with a graspable
+      wrist pose.
+- [ ] **2. Action re-split (D2).** Re-split the SO-101 action into differential
+      IK(3 proximal) + `JointPositionAction`(wrist_flex, wrist_roll) + gripper.
+      Confirm the two terms compose on disjoint joint sets. Probe: place the wrist at
+      the cup, drive the wrist joints jaw-down, confirm the jaw brackets the cup.
+      *Verified by:* gripper closes on the cup and holds under a test lift.
 - [ ] **3. `SO101LiftController`.** Replace the stub. Same state machine as Franka
       (HOME→PRE_GRASP→DESCEND→CLOSE→LIFT→HOLD) and the same public interface, but
       `compute()` returns `[ee_pos(3), wrist_flex, wrist_roll, gripper]` (no quat).
       Freeze the lift target at CLOSE→LIFT (same trick as Franka). Grip force / close
       target from step 2. *Verified by:* single-env episode lifts the cup end-to-end.
-- [ ] **4. Wire `run.py`.** For `--robot so101`, drive the real controller through
-      the existing episode loop instead of forcing `--smoke`; reuse `SuccessTracker`
-      + recorder. Keep `--smoke` available for spawn checks. Franka path untouched.
-      *Verified by:* `run.py --robot so101 --num_envs 8 --episodes 20` runs + logs a
-      success rate.
+- [ ] **4. Wire `run.py` + joint-space logging (D3).** For `--robot so101`, drive the
+      real controller through the existing episode loop instead of forcing `--smoke`;
+      reuse `SuccessTracker`. **Record `state`/`action` as the 6 joint positions/
+      targets** (SO-101 layout — the D3 real-transfer decision), not EE poses; keep
+      `--smoke` for spawn checks. Franka path + data layout untouched. *Verified by:*
+      `run.py --robot so101 --num_envs 8 --episodes 20` runs, logs a rate, and the
+      recorded actions are 6-D joint targets.
 - [ ] **5. Tune to the gate.** Iterate grasp geometry / gains / grip force on the
-      canonical cup + config to **≥60%** (M3 gate). Capture a clip + the rate.
+      canonical cup + config to **≥60%** (M3 gate). Sanity-check the recorded joint
+      trajectories are smooth/servo-plausible (they are the real-transfer product).
+      Capture a clip + the rate.
 
 **Out of scope (write down so nobody builds them early):**
-- Randomized generation at scale, audits, dataset card → that's epic **M5**.
+- Randomized generation at scale + audits + dataset **card** → epic **M5**. (The D3
+  joint-space `state`/`action` layout is *decided* here but fully realized in M5's
+  recorder / `convert_to_lerobot`; M3 only needs enough logging to sanity-check.)
 - The graspable cup *subset* / jaw + payload gauntlet → epic **M4** (also where the
   real `RobotFacts.SO101.jaw_width_m` replaces the 0.03 m placeholder).
 - Pouring / righting on SO-101; trajectory-diversity + failure-injection knobs
   (port the Franka `GraspCfg` versions only once the base lift clears 60%).
+- Actual hardware deployment / sim-to-real transfer run — a later epic; M3 just
+  makes the *data* real-transferable (D1–D3), it does not run on hardware.
 
 ## Findings / open questions (fill in the report once work starts)
 

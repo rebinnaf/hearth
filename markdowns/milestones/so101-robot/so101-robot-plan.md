@@ -23,6 +23,16 @@ most likely to have on their desk. It also stresses the pipeline in useful ways:
 the SO-101 is a very different arm from the Franka, so making a task run on it is
 the forcing function that turns Franka-specific code into robot-agnostic code.
 
+**North star: sim-to-real.** The endgame is deploying the learned policy on a
+**physical SO-101**. That sets a hard constraint on the data: the real arm is
+driven by **joint-position commands to its 6 STS3215 servos**, and the LeRobot
+SO-101 convention records `state`/`action` as those 6 joint positions (no on-robot
+IK — SO-ARM100 ships none; control is joint-space leader-follower). So the SO-101
+dataset **records joint-space (6-DOF), not EE poses** (a deliberate departure from
+the Franka layout), and the scripted expert must produce smooth, servo-achievable
+joint trajectories. This decision is set in M3 (`so101-lift-controller-plan.md`,
+D3) and realized in M5's recorder; every milestone should respect it.
+
 ## The reality of the SO-101 (design around these, don't discover them late)
 
 The SO-101 is **not a small Franka**. Three constraints shape every milestone:
