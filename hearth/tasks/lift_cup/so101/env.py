@@ -59,7 +59,11 @@ SO101_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 0.0),  # base at env origin (tabletop); reach/placement TBD (M3)
+        # D1 (M3): edge-mounted, raised clamp — like a real SO-101 bolted to the
+        # near table edge, reaching forward(+x)/down onto the cup. Tabletop is z=0,
+        # x in [0.1, 0.9]; base clamps at the near edge, raised ~5 cm. FIRST GUESS —
+        # the reach probe (M3 step 1) refines this and the cup pose together.
+        pos=(0.12, 0.0, 0.05),
         joint_pos={
             "shoulder_pan": 0.0,
             "shoulder_lift": -0.5,
