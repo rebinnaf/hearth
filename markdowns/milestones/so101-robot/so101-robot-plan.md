@@ -2,7 +2,7 @@
 title: SO-101 robot support
 status: draft
 owner: hearth-team
-updated: 2026-07-23
+updated: 2026-07-24
 parent: 
 superseded_by: 
 ---
@@ -51,7 +51,7 @@ there. Pouring/righting on SO-101 are explicitly downstream of a working lift.
 | # | milestone | gate (pass/fail) | status |
 |---|-----------|------------------|--------|
 | 1 | **Arm in sim** — URDF→USD import, `ArticulationCfg` + tuned actuators | Spawns; stands stable ≥5 s under gravity; joint limits/EE frame correct; a joint-space pose command tracks to target | ⬜ |
-| 2 | **Robot abstraction** — factor robot-specific bits behind a `RobotCfg` | Franka runs every existing task/test unchanged (no regression); SO-101 selectable via one config switch | ⬜ |
+| 2 | **Robot abstraction** — shared `hearth/scene/` composables + per-robot task subdirs + a data-only `RobotFacts` | Franka runs every existing task/test unchanged (no regression); SO-101 `lift` selectable via `--robot so101` | ⬜ |
 | 3 | **SO-101 controller** — scripted expert for lift-cup on SO-101 kinematics | Single canonical config, single canonical cup, ≥60% lift success | ⬜ |
 | 4 | **Graspable cup subset** — re-run gauntlet with SO-101 jaw + payload envelope | A named subset of the registry passes SO-101 grasp/lift gauntlet; count reported | ⬜ |
 | 5 | **Ship dataset** — randomized generation at scale + audits + card | `hearth-lift-cup-so101` shipped: LeRobot-v3, two-stage audits pass, dataset card with coverage + SO-101 caveats | ⬜ |
